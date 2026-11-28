@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import java.util.Objects;
 import org.micromanager.lightsheetmanager.liveview.LiveViewOrientation;
+import org.micromanager.lightsheetmanager.liveview.SliceDepth;
 import org.micromanager.lightsheetmanager.model.autofocus.FocusSetup;
 
 /**
@@ -22,6 +23,9 @@ public class PluginSettings {
 
     // volatile: replaced from the EDT (Camera tab), read when the Live pipeline is updated
     private volatile LiveViewOrientation liveViewOrientation = LiveViewOrientation.none();
+
+    // volatile: written from the EDT (Camera tab), read for every image of a galvo-scan run
+    private volatile SliceDepth deskewedSlice = SliceDepth.OFF;
 
     // the O3 autofocus reference and search (scapecontrol ADR-0037)
     private FocusSetup focusSetup = new FocusSetup();
@@ -61,6 +65,15 @@ public class PluginSettings {
 
     public void liveViewOrientation(final LiveViewOrientation orientation) {
         liveViewOrientation = Objects.requireNonNull(orientation);
+    }
+
+    public SliceDepth deskewedSlice() {
+        // null from settings JSON that holds an explicit null or a name this version lacks
+        return deskewedSlice != null ? deskewedSlice : SliceDepth.OFF;
+    }
+
+    public void deskewedSlice(final SliceDepth depth) {
+        deskewedSlice = Objects.requireNonNull(depth);
     }
 
     public FocusSetup focusSetup() {

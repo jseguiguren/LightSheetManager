@@ -33,8 +33,11 @@ import org.micromanager.lightsheetmanager.api.internal.DefaultTimingSettings;
 import org.micromanager.lightsheetmanager.api.internal.ScapeAcquisitionSettings;
 import org.micromanager.lightsheetmanager.LightSheetManager;
 import org.micromanager.lightsheetmanager.gui.tabs.acquisition.DurationPanel;
+import org.micromanager.lightsheetmanager.liveview.DeskewedSliceView;
 import org.micromanager.lightsheetmanager.liveview.LiveViewPipeline;
+import org.micromanager.lightsheetmanager.liveview.SliceDepth;
 import org.micromanager.lightsheetmanager.model.PLogicScape;
+import org.micromanager.lightsheetmanager.model.channels.ChannelSpec;
 import org.micromanager.lightsheetmanager.model.devices.DeviceAdapter;
 import org.micromanager.lightsheetmanager.model.devices.NIDAQ;
 import org.micromanager.lightsheetmanager.model.devices.cameras.AndorCamera;
@@ -104,8 +107,14 @@ public class AcquisitionEngineScape extends AcquisitionEngine {
         }
     };
 
+    // one window for every run, so it stays where the operator put it
+    private final DeskewedSliceView sliceView_;
+
     public AcquisitionEngineScape(final LightSheetManager model) {
         super(Objects.requireNonNull(model));
+        // a live run's camera is cropped to a band centred on its depth
+        sliceView_ = new DeskewedSliceView(studio_, () -> liveRun() != null
+                ? SliceDepth.MIDDLE : model_.pluginSettings().deskewedSlice());
     }
 
     @Override
@@ -522,88 +531,14 @@ public class AcquisitionEngineScape extends AcquisitionEngine {
         //      will "order" the acquisition of 1 image (per each camera)
         //////////////////////////////////////
         // Create acquisition
-        AcqEngJMDADataSink sink = new AcqEngJMDADataSink(studio_.events(), new AcqEngJAdapter(studio_));
-
-        currentAcquisition_ = new Acquisition(sink);
-
-        JSONObject summaryMetadata = currentAcquisition_.getSummaryMetadata();
-        try {
-            summaryMetadata.put("z-step_um", settings.volume().sliceStepSize());
-        } catch (JSONException e) {
-            studio_.logs().logError("Failed to add z-step_um metadata: " + e.getMessage());
-        }
-        SummaryMetadata dsmd = addMMSummaryMetadata(summaryMetadata, settings, positionList_,
-                numTimePoints);
-        if (separate) {
-            // Every dataset holds time index 0, so record which time point this is. The start
-            // time is the actual one, taken as the dataset opens: a late time point starts after
-            // its slot.
-            dsmd = dsmd.copyBuilder()
-                    // Micro-Manager's own start time key and format
-                    .startDate(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.ROOT)
-                            .format(new Date()))
-                    .userData(PropertyMaps.builder()
-                            .putBoolean("SeparateTimePoints", true)
-                            .putInteger("TimePointIndex", datasetTimeIndex)
-                            .build())
-                    .build();
-        }
-
-        // TODO(Brandon): where should i get this from?
-        SequenceSettings.Builder sequenceSettingsBuilder = new SequenceSettings.Builder();
-        // LSM opens the window itself, see createAcquisitionDisplay()
-        sequenceSettingsBuilder.shouldDisplayImages(false);
-        // Write images to disk as they arrive instead of accumulating the run in memory.
-        // MMAcquisition swaps StorageRAM for the preferred save mode set above only when both
-        // save() and root() are set, so setting them here is what selects streaming. This is what
-        // the checkbox means in 1.4 as well: checked writes during the run, unchecked keeps the
-        // run in memory.
-        if (settings.isSavingImagesDuringAcquisition()) {
-            sequenceSettingsBuilder.save(true)
-                    .root(root)
-                    .prefix(prefix);
-        }
-
-        // the Live view orientation step flips a test acquisition's window, never stored images
-        final boolean flipped = LiveViewPipeline.prepareForAcquisition(studio_, isTestAcquisition());
-        MMAcquisition acq = new MMAcquisition(studio_, dsmd,
-                this, sequenceSettingsBuilder.build());
-
-        datastore_ = acq.getDatastore();
-        curPipeline_ = acq.getPipeline();
-        sink.setDatastore(datastore_);
-        sink.setPipeline(curPipeline_);
-
-        // TODO: put this in AcquisitionEngine base class, between setup and run once structure is better
-        // Write the run settings and the position list into the dataset directory instead of the
-        // parent, so a dataset carries the record of what produced it. Written here rather than
-        // earlier because MMAcquisition above chooses the directory name.
-        if (settings.isSavingImagesDuringAcquisition()) {
-            // the path MMAcquisition gave the storage, which is the dataset directory
-            final String datasetDir = datastore_.getSavePath();
-            if (datasetDir == null) {
-                // saving was never set up: MMAcquisition failed before creating the storage and
-                // has already shown its error
-                studio_.logs().logError("The dataset directory could not be created under "
-                        + root + "; the acquisition was not started.");
-                return false; // early exit => nothing started, so nothing to wait for
+        if (liveRun() != null) {
+            if (!openLiveRun(settings, cameraNames)) {
+                return false;
             }
-            FileUtils.writeStringToFile(
-                    datasetDir + File.separator + "acq_settings.json", settingsJson);
-            if (settings.isUsingMultiplePositions()
-                    && positionList_.getNumberOfPositions() > 0) {
-                try {
-                    final String path = datasetDir + File.separator + "position_list.pos";
-                    positionList_.save(path);
-                    studio_.logs().logMessage("Position list saved to " + path);
-                } catch (Exception e) {
-                    studio_.logs().logError(e, "Could not save position list.");
-                }
-            }
+        } else if (!openDataset(settings, settingsJson, root, prefix, datasetTimeIndex,
+                separate, numTimePoints)) {
+            return false; // early exit => nothing started, so nothing to wait for
         }
-
-        // after the directory check above, so a dataset that could not be created gets no window
-        createAcquisitionDisplay(dsmd, flipped);
 
         // TODO if position time ordering ever implemented, this should be reactivated and the
         //  timelapse hook copied from org.micromanager.acquisition.internal.acqengjcompat.AcqEngJAdapter
@@ -828,6 +763,135 @@ public class AcquisitionEngineScape extends AcquisitionEngine {
             throw e;
         }
 
+        return true;
+    }
+
+    /**
+     * Creates the run's Acquisition with a datastore, saving if asked, and its window.
+     *
+     * @return false if the dataset could not be created; its error has been shown
+     */
+    private boolean openDataset(final ScapeAcquisitionSettings settings, final String settingsJson,
+            final String root, final String prefix, final int datasetTimeIndex,
+            final boolean separate, final int numTimePoints) {
+        AcqEngJMDADataSink sink = new AcqEngJMDADataSink(studio_.events(), new AcqEngJAdapter(studio_));
+
+        currentAcquisition_ = new Acquisition(sink);
+
+        JSONObject summaryMetadata = currentAcquisition_.getSummaryMetadata();
+        try {
+            summaryMetadata.put("z-step_um", settings.volume().sliceStepSize());
+        } catch (JSONException e) {
+            studio_.logs().logError("Failed to add z-step_um metadata: " + e.getMessage());
+        }
+        SummaryMetadata dsmd = addMMSummaryMetadata(summaryMetadata, settings, positionList_,
+                numTimePoints);
+        if (separate) {
+            // Every dataset holds time index 0, so record which time point this is. The start
+            // time is the actual one, taken as the dataset opens: a late time point starts after
+            // its slot.
+            dsmd = dsmd.copyBuilder()
+                    // Micro-Manager's own start time key and format
+                    .startDate(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.ROOT)
+                            .format(new Date()))
+                    .userData(PropertyMaps.builder()
+                            .putBoolean("SeparateTimePoints", true)
+                            .putInteger("TimePointIndex", datasetTimeIndex)
+                            .build())
+                    .build();
+        }
+
+        // TODO(Brandon): where should i get this from?
+        SequenceSettings.Builder sequenceSettingsBuilder = new SequenceSettings.Builder();
+        // LSM opens the window itself, see createAcquisitionDisplay()
+        sequenceSettingsBuilder.shouldDisplayImages(false);
+        // Write images to disk as they arrive instead of accumulating the run in memory.
+        // MMAcquisition swaps StorageRAM for the preferred save mode set above only when both
+        // save() and root() are set, so setting them here is what selects streaming. This is what
+        // the checkbox means in 1.4 as well: checked writes during the run, unchecked keeps the
+        // run in memory.
+        if (settings.isSavingImagesDuringAcquisition()) {
+            sequenceSettingsBuilder.save(true)
+                    .root(root)
+                    .prefix(prefix);
+        }
+
+        // the Live view orientation step flips a test acquisition's window, never stored images
+        final boolean flipped = LiveViewPipeline.prepareForAcquisition(studio_, isTestAcquisition());
+        MMAcquisition acq = new MMAcquisition(studio_, dsmd,
+                this, sequenceSettingsBuilder.build());
+
+        datastore_ = acq.getDatastore();
+        curPipeline_ = acq.getPipeline();
+        sink.setDatastore(datastore_);
+        sink.setPipeline(curPipeline_);
+
+        // TODO: put this in AcquisitionEngine base class, between setup and run once structure is better
+        // Write the run settings and the position list into the dataset directory instead of the
+        // parent, so a dataset carries the record of what produced it. Written here rather than
+        // earlier because MMAcquisition above chooses the directory name.
+        if (settings.isSavingImagesDuringAcquisition()) {
+            // the path MMAcquisition gave the storage, which is the dataset directory
+            final String datasetDir = datastore_.getSavePath();
+            if (datasetDir == null) {
+                // saving was never set up: MMAcquisition failed before creating the storage and
+                // has already shown its error
+                studio_.logs().logError("The dataset directory could not be created under "
+                        + root + "; the acquisition was not started.");
+                return false; // early exit => nothing started, so nothing to wait for
+            }
+            FileUtils.writeStringToFile(
+                    datasetDir + File.separator + "acq_settings.json", settingsJson);
+            if (settings.isUsingMultiplePositions()
+                    && positionList_.getNumberOfPositions() > 0) {
+                try {
+                    final String path = datasetDir + File.separator + "position_list.pos";
+                    positionList_.save(path);
+                    studio_.logs().logMessage("Position list saved to " + path);
+                } catch (Exception e) {
+                    studio_.logs().logError(e, "Could not save position list.");
+                }
+            }
+        }
+
+        // after the directory check above, so a dataset that could not be created gets no window
+        createAcquisitionDisplay(dsmd, flipped);
+        // only a galvo scan has the sheet geometry the slice assumes
+        if (settings.acquisitionMode() == AcquisitionMode.GALVO_SCAN) {
+            sliceView_.attach(datastore_, settings.stageScan().firstViewAngle(),
+                    settings.volume().sliceStepSize(), settings.volume().slicesPerView(),
+                    datasetTimeIndex <= 0);
+        } else {
+            sliceView_.detach();
+        }
+        return true;
+    }
+
+    /**
+     * Creates a deskewed live run's Acquisition: its frames go to the slice window and none is
+     * kept, so no datastore, file or acquisition window is made.
+     *
+     * @return false if the settings make no volume; the error has been shown
+     */
+    private boolean openLiveRun(final ScapeAcquisitionSettings settings,
+            final String[] cameraNames) {
+        // one camera, so the channel slots are the channels (LightSheetEventAdapter.CAMERA_AXIS)
+        final List<String> names = new ArrayList<>();
+        if (settings.channels().enabled()) {
+            for (final ChannelSpec channel : settings.channels().used()) {
+                names.add(cameraNames[0] + " " + channel.getName());
+            }
+        } else {
+            names.add(cameraNames[0]);
+        }
+        try {
+            currentAcquisition_ = new Acquisition(sliceView_.liveSink(
+                    settings.stageScan().firstViewAngle(), settings.volume().sliceStepSize(),
+                    settings.volume().slicesPerView(), names));
+        } catch (IllegalArgumentException e) {
+            model_.logging().reportError("Deskewed live cannot start: " + e.getMessage());
+            return false;
+        }
         return true;
     }
 
@@ -1600,6 +1664,11 @@ public class AcquisitionEngineScape extends AcquisitionEngine {
         // test acq was here
 
         final double volumeDuration = computeVolumeDuration();
+        if (liveRun() != null) {
+            // back to back: the controller waits interval - volume between volumes (PLogicScape),
+            // and an interval under the volume is refused below
+            setLiveInterval(Math.ceil(volumeDuration) / 1000.0);
+        }
         final double timepointDuration = computeTimePointDuration();
         final long timepointIntervalMs = Math.round(acqSettings_.timePointIntervalSec() * 1000.0);
 

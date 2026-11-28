@@ -30,6 +30,8 @@ Upstream: `candidate` (not proposed yet), a pull request link with its state, or
 | Default slice step 1 µm (upstream 0.5 µm); saved settings keep theirs | #4 | fork-only |
 | Experiment Setup tab: cameras, one exposure, volume as range along the scan and step in µm (sheet angle from the Settings tab, odd slice counts, the value typed as the effective range, range + 2g from the crop, or the actual range), channels, time points, named positions, configuration groups (lasers in %), Snap, Live, test volume, Stop, the run's status and progress bar; a test acquisition shows the Live flip | #4 | fork-only |
 | Main window 70 px taller (750), so the Experiment Setup tab's autofocus panel and status row fit | #4 | fork-only |
+| Deskewed slice view (Camera tab: Off, Top, Middle, Bottom): during galvo-scan runs a window shows a slice parallel to the coverslip per camera, built on the CPU as the planes arrive; never saved | #9 | candidate |
+| Deskewed Live (Navigation tab): one camera cropped to a 128-row band at Top, Middle or Bottom, its own scan and exposure, volumes back to back on hardware time points until Stop, nothing stored; the crop and the user's timing are put back afterwards | #9 | candidate |
 
 ## Fork-only pieces
 

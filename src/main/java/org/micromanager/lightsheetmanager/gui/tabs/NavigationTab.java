@@ -2,6 +2,7 @@ package org.micromanager.lightsheetmanager.gui.tabs;
 
 import org.micromanager.lightsheetmanager.gui.components.ListeningPanel;
 import org.micromanager.lightsheetmanager.gui.components.Panel;
+import org.micromanager.lightsheetmanager.gui.tabs.navigation.DeskewedLivePanel;
 import org.micromanager.lightsheetmanager.gui.tabs.navigation.NavigationPanel;
 import org.micromanager.lightsheetmanager.LightSheetManager;
 
@@ -17,6 +18,7 @@ public class NavigationTab extends Panel implements ListeningPanel {
         model_ = Objects.requireNonNull(model);
         navigationPanel_ = new NavigationPanel(model_);
         add(navigationPanel_, "");
+        add(new DeskewedLivePanel(model_), "top");
     }
 
     public NavigationPanel getNavigationPanel() {

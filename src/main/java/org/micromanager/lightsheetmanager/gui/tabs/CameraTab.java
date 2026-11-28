@@ -9,6 +9,7 @@ import org.micromanager.lightsheetmanager.gui.components.Panel;
 import org.micromanager.lightsheetmanager.gui.components.Spinner;
 import org.micromanager.lightsheetmanager.liveview.LiveViewOrientation;
 import org.micromanager.lightsheetmanager.liveview.LiveViewPipeline;
+import org.micromanager.lightsheetmanager.liveview.SliceDepth;
 import org.micromanager.lightsheetmanager.model.devices.cameras.CameraBase;
 
 import javax.swing.JLabel;
@@ -126,6 +127,7 @@ public class CameraTab extends Panel implements ListeningPanel {
         add(pnlBinning, "wrap");
         add(pnlROI, "wrap");
         add(createLiveViewPanel(), "wrap");
+        add(createDeskewedSlicePanel(), "wrap");
     }
 
     private void createEventHandlers() {
@@ -430,6 +432,21 @@ public class CameraTab extends Panel implements ListeningPanel {
             panel.add(cbxHorizontal, "");
             panel.add(cbxVertical, "wrap");
         }
+        return panel;
+    }
+
+    /** The depth of the deskewed slice window that galvo-scan acquisitions open. */
+    private Panel createDeskewedSlicePanel() {
+        final Panel panel = new Panel("Deskewed Slice View");
+        final ComboBox<SliceDepth> cmbDepth = new ComboBox<>(SliceDepth.values(),
+                model_.pluginSettings().deskewedSlice(), 90, 20);
+        cmbDepth.setToolTipText("During galvo-scan acquisitions, show a slice parallel to the "
+                + "coverslip, deskewed as the planes arrive. Top is the first camera rows, Bottom "
+                + "the last. Nothing it shows is saved.");
+        cmbDepth.registerListener(() ->
+                model_.pluginSettings().deskewedSlice(cmbDepth.getSelected()));
+        panel.add(new JLabel("Depth:"), "");
+        panel.add(cmbDepth, "wrap");
         return panel;
     }
 
