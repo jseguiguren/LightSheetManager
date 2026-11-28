@@ -33,6 +33,7 @@ import org.micromanager.lightsheetmanager.api.internal.DefaultTimingSettings;
 import org.micromanager.lightsheetmanager.api.internal.ScapeAcquisitionSettings;
 import org.micromanager.lightsheetmanager.LightSheetManager;
 import org.micromanager.lightsheetmanager.gui.tabs.acquisition.DurationPanel;
+import org.micromanager.lightsheetmanager.liveview.DeskewedSliceView;
 import org.micromanager.lightsheetmanager.liveview.LiveViewPipeline;
 import org.micromanager.lightsheetmanager.model.PLogicScape;
 import org.micromanager.lightsheetmanager.model.devices.DeviceAdapter;
@@ -104,8 +105,12 @@ public class AcquisitionEngineScape extends AcquisitionEngine {
         }
     };
 
+    // one window for every run, so it stays where the operator put it
+    private final DeskewedSliceView sliceView_;
+
     public AcquisitionEngineScape(final LightSheetManager model) {
         super(Objects.requireNonNull(model));
+        sliceView_ = new DeskewedSliceView(studio_, () -> model_.pluginSettings().deskewedSlice());
     }
 
     @Override
@@ -604,6 +609,14 @@ public class AcquisitionEngineScape extends AcquisitionEngine {
 
         // after the directory check above, so a dataset that could not be created gets no window
         createAcquisitionDisplay(dsmd, flipped);
+        // only a galvo scan has the sheet geometry the slice assumes
+        if (settings.acquisitionMode() == AcquisitionMode.GALVO_SCAN) {
+            sliceView_.attach(datastore_, settings.stageScan().firstViewAngle(),
+                    settings.volume().sliceStepSize(), settings.volume().slicesPerView(),
+                    datasetTimeIndex <= 0);
+        } else {
+            sliceView_.detach();
+        }
 
         // TODO if position time ordering ever implemented, this should be reactivated and the
         //  timelapse hook copied from org.micromanager.acquisition.internal.acqengjcompat.AcqEngJAdapter
