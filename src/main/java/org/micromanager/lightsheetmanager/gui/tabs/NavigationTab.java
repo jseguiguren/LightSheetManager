@@ -17,8 +17,9 @@ public class NavigationTab extends Panel implements ListeningPanel {
     public NavigationTab(final LightSheetManager model) {
         model_ = Objects.requireNonNull(model);
         navigationPanel_ = new NavigationPanel(model_);
-        add(navigationPanel_, "");
-        add(new DeskewedLivePanel(model_), "top");
+        add(navigationPanel_, "wrap");
+        // below the device panels, where the tab has room; to their right it is off small screens
+        add(new DeskewedLivePanel(model_), "");
     }
 
     public NavigationPanel getNavigationPanel() {
