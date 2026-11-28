@@ -22,6 +22,7 @@ import org.micromanager.lightsheetmanager.api.AcquisitionSettings;
 import org.micromanager.lightsheetmanager.api.TimingSettings;
 import org.micromanager.lightsheetmanager.api.data.AcquisitionMode;
 import org.micromanager.lightsheetmanager.api.internal.BaseAcquisitionSettings;
+import org.micromanager.lightsheetmanager.api.internal.DefaultTimingSettings;
 import org.micromanager.lightsheetmanager.api.internal.ScapeAcquisitionSettings;
 import org.micromanager.lightsheetmanager.gui.tabs.acquisition.DurationPanel;
 import org.micromanager.lightsheetmanager.liveview.LiveViewPipeline;
@@ -65,6 +66,10 @@ public abstract class AcquisitionEngine implements AcquisitionManager, MMAcquist
     private volatile boolean acquisitionRequested_ = false;
     // true while a test acquisition is in flight, read by updateSettings()
     private volatile boolean testAcquisition_;
+    // set while a deskewed live run is in flight, read by updateSettings(); null otherwise
+    private volatile LiveSliceRun liveRun_;
+    // the live run's interval between volumes, known once setup() has the volume duration
+    private volatile double liveIntervalSec_;
 
     // a stop asked for before the acquisition was started, acted on by the checks in requestRun()
     // and in each engine's run()
@@ -398,12 +403,16 @@ public abstract class AcquisitionEngine implements AcquisitionManager, MMAcquist
                     .numTimePoints(1)
                     .build();
         }
+        final LiveSliceRun live = liveRun_;
+        if (live != null) {
+            settings = live.apply(settings, liveIntervalSec_);
+        }
         acqSettings_ = settings;
     }
 
     @Override
     public Future<?> requestRun() {
-        return requestRun(false);
+        return requestRun(false, null);
     }
 
     @Override
@@ -423,10 +432,32 @@ public abstract class AcquisitionEngine implements AcquisitionManager, MMAcquist
 
     @Override
     public Future<?> requestTestAcquisition() {
-        return requestRun(true);
+        return requestRun(true, null);
     }
 
-    private Future<?> requestRun(boolean testAcquisition) {
+    /**
+     * Runs volumes back to back with {@code live}'s changes to the settings, until Stop, saving
+     * nothing. The user's settings, timing included, are as before once it ends.
+     */
+    public Future<?> requestLiveSlice(final LiveSliceRun live) {
+        return requestRun(false, Objects.requireNonNull(live));
+    }
+
+    /** The deskewed live run in flight, or null. */
+    protected LiveSliceRun liveRun() {
+        return liveRun_;
+    }
+
+    /**
+     * Sets the live run's interval between volumes and rebuilds the settings with it. setup()
+     * calls it once it knows the volume duration.
+     */
+    protected void setLiveInterval(final double intervalSec) {
+        liveIntervalSec_ = intervalSec;
+        updateSettings();
+    }
+
+    private Future<?> requestRun(final boolean testAcquisition, final LiveSliceRun live) {
         // set here and not inside the task: a Stop clicked while the task is still queued, or
         // anywhere inside setup(), must find a run in flight
         acquisitionRequested_ = true;
@@ -444,6 +475,8 @@ public abstract class AcquisitionEngine implements AcquisitionManager, MMAcquist
 
             // marker data
             long runId = -1; // set at START, so STOP is logged only after a START
+            // a live run's copy of the user's timing, put back when it ends
+            DefaultTimingSettings.Builder userTiming = null;
             long startNs = 0; // set alongside runId at START
 
             try {
@@ -452,8 +485,20 @@ public abstract class AcquisitionEngine implements AcquisitionManager, MMAcquist
                 // below only ever clears the request it belongs to. Set before updateSettings()
                 // so the first rebuild already carries the override.
                 testAcquisition_ = testAcquisition;
+                liveRun_ = live;
+                liveIntervalSec_ = 0.0;
+                if (live != null) {
+                    // the timing is recomputed into the user's builder for the live exposure
+                    userTiming = DefaultTimingSettings.builder(asb_.timingBuilder().build());
+                }
 
                 updateSettings(); // make sure settings are current
+                if (live != null) {
+                    // the run's timing for its own exposure and crop, read by setup(); the UI does
+                    // the same after each edit (AcquisitionEngineScape.updateDurationLabels)
+                    recalculateSliceTiming();
+                    updateSettings();
+                }
 
                 // LSM-ACQ-START/STOP bracket the acquisition window for CoreLog diffing
                 runId = runIdCounter_.incrementAndGet();
@@ -503,6 +548,10 @@ public abstract class AcquisitionEngine implements AcquisitionManager, MMAcquist
                     acquisitionRequested_ = false;
                     // cleared here so the next run rebuilds from the user's own settings
                     testAcquisition_ = false;
+                    liveRun_ = null;
+                    if (userTiming != null) {
+                        asb_.timingBuilder(userTiming);
+                    }
                     // a test acquisition turned the Live view orientation on for its window
                     // queued, not waited for: cleanup must not stall on a busy EDT. The next
                     // run turns it off again before it copies the pipeline in any case.
@@ -519,7 +568,7 @@ public abstract class AcquisitionEngine implements AcquisitionManager, MMAcquist
                     }
                     // TODO(IMMUTABLE-RUN): stop-gap. Rebuild so settings() stops returning the
                     //  test acquisition's overrides; last, so nothing above is skipped if it throws
-                    if (testAcquisition) {
+                    if (testAcquisition || live != null) {
                         updateSettings();
                     }
                 }
