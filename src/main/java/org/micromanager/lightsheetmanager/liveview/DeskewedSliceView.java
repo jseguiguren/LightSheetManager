@@ -22,7 +22,9 @@ import org.micromanager.data.DataProviderHasNewImageEvent;
 import org.micromanager.data.Datastore;
 import org.micromanager.data.Image;
 import org.micromanager.data.RewritableDatastore;
+import org.micromanager.display.DisplaySettings;
 import org.micromanager.display.DisplayWindow;
+import org.micromanager.display.internal.RememberedDisplaySettings;
 import org.micromanager.lightsheetmanager.gui.tabs.experiment.VolumeRange;
 
 /**
@@ -37,6 +39,8 @@ import org.micromanager.lightsheetmanager.gui.tabs.experiment.VolumeRange;
 public final class DeskewedSliceView {
 
     private static final long UPDATE_MS = 50;
+    // the remembered contrast of the slice window, kept apart from the acquisition's channels
+    private static final String CHANNEL_GROUP = "LSM deskewed slice";
 
     private final Studio studio_;
     private final Supplier<SliceDepth> depth_;
@@ -281,7 +285,9 @@ public final class DeskewedSliceView {
                 }
                 store_.putImage(studio_.data().createImage(pixels,
                         slice.width(), slice.outHeight(), 2, 1,
-                        studio_.data().coordsBuilder().channel(channels.get(i)).build(),
+                        // every axis, as Micro-Manager's own Live images carry
+                        studio_.data().coordsBuilder().time(0).stagePosition(0).z(0)
+                                .channel(channels.get(i)).build(),
                         studio_.data().metadataBuilder().pixelSizeUm(pixelUm.get(i)).build()));
             }
             if (!shown_) {
@@ -308,7 +314,21 @@ public final class DeskewedSliceView {
         store_.setSummaryMetadata(studio_.data().summaryMetadataBuilder()
                 .channelNames(channelNames).build());
         storeChannelNames_ = channelNames;
-        display_ = studio_.displays().createDisplay(store_);
+        // with settings for every channel, as AcquisitionEngineScape.createAcquisitionDisplay
+        // opens its window: created without them, the window stayed at "Waiting for image"
+        // at the rig (2026-11-29) while images went into the store
+        final DisplaySettings.Builder settings = studio_.displays().displaySettingsBuilder();
+        if (channelNames.size() > 1) {
+            settings.colorModeComposite();
+        } else {
+            settings.colorModeGrayscale();
+        }
+        settings.autostretch(true);
+        for (int i = 0; i < channelNames.size(); i++) {
+            settings.channel(i, RememberedDisplaySettings.loadChannel(studio_, CHANNEL_GROUP,
+                    channelNames.get(i), null));
+        }
+        display_ = studio_.displays().createDisplay(store_, null, settings.build());
         display_.setCustomTitle("Deskewed slice - not saved");
     }
 
