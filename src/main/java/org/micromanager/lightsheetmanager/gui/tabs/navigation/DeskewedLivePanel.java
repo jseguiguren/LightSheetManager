@@ -48,7 +48,7 @@ public class DeskewedLivePanel extends Panel {
     private boolean running_;
     // read by the run's thread when the run ends
     private volatile boolean keepBand_;
-    // the camera Keep band after Stop left at the live binning and band; null when none is
+    // the camera Keep deskewed live settings left at the live binning and band; null if none
     private volatile Kept kept_;
 
     /** A camera left at a live run's binning and band, with what to put back. */
@@ -82,7 +82,7 @@ public class DeskewedLivePanel extends Panel {
         lblScan_ = new JLabel(" ");
         spnExposureMs_ = Spinner.createDoubleSpinner(
                 settings.slice().sampleExposure(), 0.25, 1000.0, 0.25);
-        cbxKeepBand_ = new CheckBox("Keep band after Stop", false);
+        cbxKeepBand_ = new CheckBox("Keep deskewed live settings", false);
         btnStartStop_ = new Button("Start Deskewed Live", 160, 30);
         lblStatus_ = new JLabel(" ");
 
@@ -100,26 +100,32 @@ public class DeskewedLivePanel extends Panel {
         spnScanUm_.setToolTipText("Length along the scan, at the acquisition settings' slice "
                 + "step. This run only.");
         spnExposureMs_.setToolTipText("The sample exposure per slice. This run only.");
-        cbxKeepBand_.setToolTipText("Leave the camera at the live binning and band after Stop, "
+        cbxKeepBand_.setToolTipText("After Stop, leave the camera at the live binning and crop, "
                 + "so the next Start begins at once: the camera driver can take up to a minute "
-                + "to leave a band. Other acquisitions are refused until it is unticked, which "
-                + "puts the camera back.");
+                + "to leave them. Other acquisitions are refused until it is unticked, which "
+                + "puts the camera's own binning and crop back.");
 
-        add(new JLabel("Camera:"), "");
-        add(cmbCamera_, "wrap");
-        add(new JLabel("Depth:"), "");
-        add(cmbDepth_, "wrap");
-        add(new JLabel("Binning:"), "");
-        add(cmbBinning_, "wrap");
-        add(cmbMeaning_, "");
-        add(spnScanUm_, "split 2");
-        add(new JLabel("µm"), "wrap");
-        add(lblScan_, "span 2, w 250!, wrap");
-        add(new JLabel("Exposure (ms):"), "");
-        add(spnExposureMs_, "wrap");
-        add(cbxKeepBand_, "span 2, wrap");
-        add(btnStartStop_, "span 2, wrap");
-        add(lblStatus_, "span 2");
+        // the settings on the left, Start and the status on their right: the tab is wider than
+        // it is tall, and rows added below the settings fell off the window's bottom
+        final Panel settingsPanel = new Panel();
+        settingsPanel.add(new JLabel("Camera:"), "");
+        settingsPanel.add(cmbCamera_, "wrap");
+        settingsPanel.add(new JLabel("Depth:"), "");
+        settingsPanel.add(cmbDepth_, "wrap");
+        settingsPanel.add(new JLabel("Binning:"), "");
+        settingsPanel.add(cmbBinning_, "wrap");
+        settingsPanel.add(cmbMeaning_, "");
+        settingsPanel.add(spnScanUm_, "split 2");
+        settingsPanel.add(new JLabel("µm"), "wrap");
+        settingsPanel.add(lblScan_, "span 2, w 250!, wrap");
+        settingsPanel.add(new JLabel("Exposure (ms):"), "");
+        settingsPanel.add(spnExposureMs_, "");
+        final Panel runPanel = new Panel();
+        runPanel.add(btnStartStop_, "wrap");
+        runPanel.add(cbxKeepBand_, "wrap");
+        runPanel.add(lblStatus_, "w 260!");
+        add(settingsPanel, "top");
+        add(runPanel, "top, gapleft 20");
 
         spnScanUm_.registerListener(this::showScan);
         cmbMeaning_.registerListener(this::showScan);
@@ -148,7 +154,7 @@ public class DeskewedLivePanel extends Panel {
             if (running_) {
                 model_.acquisitions().requestStop();
                 btnStartStop_.setEnabled(false);
-                lblStatus_.setText("Stopping...");
+                showStatus("Stopping...");
             } else {
                 start();
             }
@@ -262,7 +268,7 @@ public class DeskewedLivePanel extends Panel {
 
     private void start() {
         if (model_.acquisitions().isRunning()) {
-            lblStatus_.setText("An acquisition is running.");
+            showStatus("An acquisition is running.");
             return;
         }
         final ScapeAcquisitionSettings settings = model_.acquisitions().settings();
@@ -272,17 +278,17 @@ public class DeskewedLivePanel extends Panel {
         try {
             run = new LiveSliceRun(role, spnExposureMs_.getDouble(), slices(settings, role));
         } catch (IllegalArgumentException e) {
-            lblStatus_.setText(e.getMessage());
+            showStatus(e.getMessage());
             return;
         }
         final CameraBase camera = camera(role);
         if (camera == null) {
-            lblStatus_.setText("No camera is assigned to " + role + ".");
+            showStatus("No camera is assigned to " + role + ".");
             return;
         }
         final int binning = chosenBinning();
         if (binning < 1) {
-            lblStatus_.setText(camera.getDeviceName() + " lists no binning.");
+            showStatus(camera.getDeviceName() + " lists no binning.");
             return;
         }
         setRunning(true, "Cropping " + camera.getDeviceName() + "...");
@@ -336,7 +342,7 @@ public class DeskewedLivePanel extends Panel {
             final Future<?> done = model_.acquisitions().requestLiveSlice(run);
             SwingUtilities.invokeLater(() -> {
                 btnStartStop_.setEnabled(true);
-                lblStatus_.setText("Running: " + camera.getDeviceName() + " at " + binning + "x"
+                showStatus("Running: " + camera.getDeviceName() + " at " + binning + "x"
                         + binning + ", rows " + band.y + " to " + (band.y + band.height - 1)
                         + ".");
             });
@@ -350,11 +356,11 @@ public class DeskewedLivePanel extends Panel {
             if (keepBand_) {
                 kept_ = new Kept(camera, savedBinning, saved, binning);
                 model_.acquisitions().setLiveBandKept(camera.getDeviceName() + " is still at "
-                        + binning + "x" + binning + " with the Deskewed Live band (Navigation "
-                        + "tab, Keep band after Stop). Untick it to put the camera back before "
-                        + "an acquisition.");
-                end += " Band kept on " + camera.getDeviceName() + "; untick Keep band to put "
-                        + "it back.";
+                        + "the Deskewed Live binning and crop (Navigation tab, Keep deskewed live "
+                        + "settings is ticked). Untick it to put the camera back before an "
+                        + "acquisition.");
+                end += " " + camera.getDeviceName() + " kept at the live settings; untick Keep "
+                        + "deskewed live settings to put it back.";
             } else {
                 status("Putting " + camera.getDeviceName() + " back; the camera driver can take "
                         + "up to a minute after a band.");
@@ -374,7 +380,12 @@ public class DeskewedLivePanel extends Panel {
     }
 
     private void status(final String text) {
-        SwingUtilities.invokeLater(() -> lblStatus_.setText(text));
+        SwingUtilities.invokeLater(() -> showStatus(text));
+    }
+
+    /** The status line, wrapped to its width. EDT only. */
+    private void showStatus(final String text) {
+        lblStatus_.setText("<html>" + text.replace("<", "&lt;") + "</html>");
     }
 
     /** Puts the binning back first, since setting it can reset the crop, then the crop. */
@@ -406,7 +417,7 @@ public class DeskewedLivePanel extends Panel {
         cmbMeaning_.setEnabled(!running);
         spnScanUm_.setEnabled(!running);
         spnExposureMs_.setEnabled(!running);
-        lblStatus_.setText(status);
+        showStatus(status);
         if (!running) {
             showBinnings(); // the camera's own binning again, as put back
         }

@@ -71,7 +71,7 @@ public abstract class AcquisitionEngine implements AcquisitionManager, MMAcquist
     private volatile LiveSliceRun liveRun_;
     // the live run's interval between volumes, known once setup() has the volume duration
     private volatile double liveIntervalSec_;
-    // why a camera is still cropped by Deskewed Live (Keep band after Stop); null when none is
+    // why a camera is still at Deskewed Live's binning and crop (Keep deskewed live settings)
     private volatile String liveBandKept_;
 
     // a stop asked for before the acquisition was started, acted on by the checks in requestRun()
