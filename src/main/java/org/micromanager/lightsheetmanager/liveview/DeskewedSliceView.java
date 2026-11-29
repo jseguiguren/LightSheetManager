@@ -1,6 +1,9 @@
 package org.micromanager.lightsheetmanager.liveview;
 
 import com.google.common.eventbus.Subscribe;
+import ij.ImagePlus;
+import ij.measure.Calibration;
+import ij.process.ShortProcessor;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -12,6 +15,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import javax.swing.SwingUtilities;
 import mmcorej.TaggedImage;
 import mmcorej.org.json.JSONObject;
 import org.micromanager.Studio;
@@ -21,10 +25,6 @@ import org.micromanager.acqj.main.Acquisition;
 import org.micromanager.data.DataProviderHasNewImageEvent;
 import org.micromanager.data.Datastore;
 import org.micromanager.data.Image;
-import org.micromanager.data.RewritableDatastore;
-import org.micromanager.display.DisplaySettings;
-import org.micromanager.display.DisplayWindow;
-import org.micromanager.display.internal.RememberedDisplaySettings;
 import org.micromanager.lightsheetmanager.gui.tabs.experiment.VolumeRange;
 
 /**
@@ -39,8 +39,6 @@ import org.micromanager.lightsheetmanager.gui.tabs.experiment.VolumeRange;
 public final class DeskewedSliceView {
 
     private static final long UPDATE_MS = 50;
-    // the remembered contrast of the slice window, kept apart from the acquisition's channels
-    private static final String CHANNEL_GROUP = "LSM deskewed slice";
 
     private final Studio studio_;
     private final Supplier<SliceDepth> depth_;
@@ -62,10 +60,8 @@ public final class DeskewedSliceView {
     private long frames_;
     private boolean shown_;
 
-    // the update thread only
-    private RewritableDatastore store_;
-    private DisplayWindow display_;
-    private List<String> storeChannelNames_;
+    // one ImageJ window per channel slot; the EDT only
+    private final Map<Integer, ImagePlus> windows_ = new HashMap<>();
 
     public DeskewedSliceView(final Studio studio, final Supplier<SliceDepth> depth) {
         studio_ = studio;
@@ -266,12 +262,6 @@ public final class DeskewedSliceView {
                 newRun = newRun_;
                 newRun_ = false;
             }
-            if (store_ == null || !names.equals(storeChannelNames_)
-                    || (newRun && display_.isClosed())) {
-                open(names);
-            } else if (display_.isClosed()) {
-                return; // closed by the operator: it opens again with the next run
-            }
             int max = 0;
             for (int i = 0; i < channels.size(); i++) {
                 final DepthSlice slice = slices.get(i);
@@ -283,12 +273,13 @@ public final class DeskewedSliceView {
                         max = Math.max(max, v & 0xFFFF);
                     }
                 }
-                store_.putImage(studio_.data().createImage(pixels,
-                        slice.width(), slice.outHeight(), 2, 1,
-                        // every axis, as Micro-Manager's own Live images carry
-                        studio_.data().coordsBuilder().time(0).stagePosition(0).z(0)
-                                .channel(channels.get(i)).build(),
-                        studio_.data().metadataBuilder().pixelSizeUm(pixelUm.get(i)).build()));
+                final int channel = channels.get(i);
+                final String name = channel < names.size() ? names.get(channel)
+                        : "channel " + channel;
+                final double um = pixelUm.get(i);
+                // waits for the EDT, so a busy display slows the updates instead of queueing them
+                SwingUtilities.invokeAndWait(() -> show(channel, name, slice.width(),
+                        slice.outHeight(), pixels, um, newRun));
             }
             if (!shown_) {
                 shown_ = true;
@@ -306,30 +297,37 @@ public final class DeskewedSliceView {
         }
     }
 
-    private void open(final List<String> channelNames) throws Exception {
-        if (store_ != null) {
-            store_.close();
+    /**
+     * Shows one channel's slice in its ImageJ window, opening it the first time. A plain ImageJ
+     * window: a Micro-Manager display of a rewritable store stayed at "Waiting for image" at the
+     * rig (2026-11-29) while every update went into the store without an error. EDT only.
+     */
+    private void show(final int channel, final String name, final int width, final int height,
+                      final short[] pixels, final double pixelUm, final boolean newRun) {
+        ImagePlus image = windows_.get(channel);
+        final boolean closed = image == null || image.getWindow() == null;
+        if (closed && image != null && !newRun) {
+            return; // closed by the operator: it opens again with the next run
         }
-        store_ = studio_.data().createRewritableRAMDatastore();
-        store_.setSummaryMetadata(studio_.data().summaryMetadataBuilder()
-                .channelNames(channelNames).build());
-        storeChannelNames_ = channelNames;
-        // with settings for every channel, as AcquisitionEngineScape.createAcquisitionDisplay
-        // opens its window: created without them, the window stayed at "Waiting for image"
-        // at the rig (2026-11-29) while images went into the store
-        final DisplaySettings.Builder settings = studio_.displays().displaySettingsBuilder();
-        if (channelNames.size() > 1) {
-            settings.colorModeComposite();
+        if (closed || image.getWidth() != width || image.getHeight() != height) {
+            if (image != null) {
+                image.close();
+            }
+            image = new ImagePlus("Deskewed slice - " + name + " - not saved",
+                    new ShortProcessor(width, height, pixels, null));
+            final Calibration calibration = image.getCalibration();
+            calibration.pixelWidth = pixelUm;
+            calibration.pixelHeight = pixelUm;
+            calibration.setUnit("um");
+            windows_.put(channel, image);
+            image.show();
         } else {
-            settings.colorModeGrayscale();
+            image.getProcessor().setPixels(pixels);
         }
-        settings.autostretch(true);
-        for (int i = 0; i < channelNames.size(); i++) {
-            settings.channel(i, RememberedDisplaySettings.loadChannel(studio_, CHANNEL_GROUP,
-                    channelNames.get(i), null));
-        }
-        display_ = studio_.displays().createDisplay(store_, null, settings.build());
-        display_.setCustomTitle("Deskewed slice - not saved");
+        // shortcut: autoscaled on every update like a live view; keep the operator's display
+        // range instead if they want to compare brightness between depths
+        image.getProcessor().resetMinAndMax();
+        image.updateAndDraw();
     }
 
     private synchronized void warnOnce(final String message) {
