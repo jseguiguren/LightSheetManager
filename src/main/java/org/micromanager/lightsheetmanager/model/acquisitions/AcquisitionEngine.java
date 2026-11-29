@@ -451,6 +451,11 @@ public abstract class AcquisitionEngine implements AcquisitionManager, MMAcquist
         return liveRun_;
     }
 
+    /** Whether the run in flight is a deskewed live one, which uses no positions and saves nothing. */
+    public boolean isLiveSliceRunning() {
+        return liveRun_ != null;
+    }
+
     /**
      * Sets the live run's interval between volumes and rebuilds the settings with it. setup()
      * calls it once it knows the volume duration.

@@ -120,7 +120,8 @@ public class AcquisitionEngineScape extends AcquisitionEngine {
     @Override
     boolean setup() {
 
-        isPolling_ = model_.positions().isPolling();
+        // a deskewed live run keeps the position readouts going: it is for finding positions
+        isPolling_ = model_.positions().isPolling() && liveRun() == null;
         if (isPolling_) {
             model_.positions().stopPolling();
             studio_.logs().logMessage("stopped position polling");

@@ -32,6 +32,7 @@ Upstream: `candidate` (not proposed yet), a pull request link with its state, or
 | Main window 70 px taller (750), so the Experiment Setup tab's autofocus panel and status row fit | #4 | fork-only |
 | Deskewed slice view (Camera tab: Off, Top, Middle, Bottom): during galvo-scan runs a window shows a slice parallel to the coverslip per camera, built on the CPU as the planes arrive; never saved | #9 | candidate |
 | Deskewed Live (Navigation tab): one camera cropped to a 128-row band at Top, Middle or Bottom, its own scan and exposure, volumes back to back on hardware time points until Stop, nothing stored; the crop and the user's timing are put back afterwards | #9 | candidate |
+| Deskewed Live: the slice in an ImageJ window; scan as effective or actual range; binning (band of 256 sensor rows at any binning); the camera's original binning and crop restored on Stop, or kept with "Keep deskewed live settings" (other runs refused meanwhile); the Experiment Setup tab's Positions beside it, usable during a live run, and the position readouts kept running | #10 | candidate |
 
 ## Fork-only pieces
 
@@ -51,3 +52,18 @@ Upstream: `candidate` (not proposed yet), a pull request link with its state, or
   plugin jar is later replaced by one without the step (upstream LSM before it takes the change),
   Micro-Manager cannot rebuild the step at startup, logs "Failed to reload pipeline" and drops
   the steps saved after it. Before going back to such a jar, delete the step in that window.
+- Deskewed Live (Navigation tab), learned at the rig on 2026-11-29:
+  - The slice is shown in a plain ImageJ window. A Micro-Manager display of a rewritable RAM
+    datastore, opened from the plugin, stayed at "Waiting for image" while every update went into
+    the store without an error, with and without display settings for each channel. Why was not found.
+  - The first binning or crop change after a run on a narrow band takes 43 to 77 s inside the PVCAM
+    adapter, right after it resizes its frame buffer (about 1100 frames for a 4x4, 64-row band); the
+    same change takes 4 to 6 s before a run. "Keep deskewed live settings" avoids it between live
+    runs. While it is ticked, every other run is refused, so no acquisition runs on the band.
+  - Readout follows the sensor rows whatever the binning, so binning speeds a volume up only through
+    the shorter exposure its larger pixels allow. Measured frames: about 11.3 ms on the 2x2 band at
+    10 ms exposure, about 6 ms on the 4x4 band.
+  - A live run keeps position polling on (other runs stop it) and lets positions be added: it uses
+    no positions itself.
+  - Live settings kept when LSM closes are not restored; Micro-Manager's startup preset sets the
+    binning again at the next start, and the crop resets then.
