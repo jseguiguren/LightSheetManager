@@ -9,6 +9,7 @@ import javax.swing.SwingUtilities;
 import org.micromanager.lightsheetmanager.LightSheetManager;
 import org.micromanager.lightsheetmanager.api.internal.ScapeAcquisitionSettings;
 import org.micromanager.lightsheetmanager.gui.components.Button;
+import org.micromanager.lightsheetmanager.gui.components.CheckBox;
 import org.micromanager.lightsheetmanager.gui.components.ComboBox;
 import org.micromanager.lightsheetmanager.gui.components.Panel;
 import org.micromanager.lightsheetmanager.gui.components.Spinner;
@@ -40,10 +41,31 @@ public class DeskewedLivePanel extends Panel {
     private final Spinner spnScanUm_;
     private final JLabel lblScan_;
     private final Spinner spnExposureMs_;
+    private final CheckBox cbxKeepBand_;
     private final Button btnStartStop_;
     private final JLabel lblStatus_;
     // the EDT only
     private boolean running_;
+    // read by the run's thread when the run ends
+    private volatile boolean keepBand_;
+    // the camera Keep band after Stop left at the live binning and band; null when none is
+    private volatile Kept kept_;
+
+    /** A camera left at a live run's binning and band, with what to put back. */
+    private static final class Kept {
+        final CameraBase camera;
+        final int binning;
+        final Rectangle roi;
+        final int liveBinning;
+
+        Kept(final CameraBase camera, final int binning, final Rectangle roi,
+             final int liveBinning) {
+            this.camera = camera;
+            this.binning = binning;
+            this.roi = roi;
+            this.liveBinning = liveBinning;
+        }
+    }
 
     public DeskewedLivePanel(final LightSheetManager model) {
         super("Deskewed Live");
@@ -60,6 +82,7 @@ public class DeskewedLivePanel extends Panel {
         lblScan_ = new JLabel(" ");
         spnExposureMs_ = Spinner.createDoubleSpinner(
                 settings.slice().sampleExposure(), 0.25, 1000.0, 0.25);
+        cbxKeepBand_ = new CheckBox("Keep band after Stop", false);
         btnStartStop_ = new Button("Start Deskewed Live", 160, 30);
         lblStatus_ = new JLabel(" ");
 
@@ -77,6 +100,10 @@ public class DeskewedLivePanel extends Panel {
         spnScanUm_.setToolTipText("Length along the scan, at the acquisition settings' slice "
                 + "step. This run only.");
         spnExposureMs_.setToolTipText("The sample exposure per slice. This run only.");
+        cbxKeepBand_.setToolTipText("Leave the camera at the live binning and band after Stop, "
+                + "so the next Start begins at once: the camera driver can take up to a minute "
+                + "to leave a band. Other acquisitions are refused until it is unticked, which "
+                + "puts the camera back.");
 
         add(new JLabel("Camera:"), "");
         add(cmbCamera_, "wrap");
@@ -90,6 +117,7 @@ public class DeskewedLivePanel extends Panel {
         add(lblScan_, "span 2, w 250!, wrap");
         add(new JLabel("Exposure (ms):"), "");
         add(spnExposureMs_, "wrap");
+        add(cbxKeepBand_, "span 2, wrap");
         add(btnStartStop_, "span 2, wrap");
         add(lblStatus_, "span 2");
 
@@ -102,12 +130,25 @@ public class DeskewedLivePanel extends Panel {
         showBinnings();
         showScan();
 
+        cbxKeepBand_.registerListener(() -> {
+            keepBand_ = cbxKeepBand_.isSelected();
+            final Kept kept = kept_;
+            if (!keepBand_ && kept != null && !running_) {
+                setRunning(true, "Putting " + kept.camera.getDeviceName() + " back; the camera "
+                        + "driver can take up to a minute after a band.");
+                btnStartStop_.setEnabled(false);
+                new Thread(() -> {
+                    putBack(kept);
+                    finished("Put " + kept.camera.getDeviceName() + " back.");
+                }, "LSM deskewed live").start();
+            }
+        });
+
         btnStartStop_.registerListener(() -> {
             if (running_) {
                 model_.acquisitions().requestStop();
-                // the run ends first, then the crop goes back, which can take a while
                 btnStartStop_.setEnabled(false);
-                lblStatus_.setText("Stopping; putting the crop back...");
+                lblStatus_.setText("Stopping...");
             } else {
                 start();
             }
@@ -252,22 +293,39 @@ public class DeskewedLivePanel extends Panel {
 
     private void runLive(final CameraBase camera, final SliceDepth depth, final int binning,
                          final LiveSliceRun run) {
-        final int savedBinning = binningOf(camera);
-        final Rectangle saved = camera.getROI();
-        if (savedBinning < 1 || saved.width <= 0 || saved.height <= 0) {
-            finished("Could not read the binning and crop of " + camera.getDeviceName() + ".");
-            return;
-        }
-        if (binning != savedBinning && !camera.setBinning(binning)) {
-            restore(camera, savedBinning, saved);
-            finished(camera.getDeviceName() + " refused binning " + binning + "x" + binning
-                    + "; see the CoreLog.");
-            return;
+        final Kept previous = kept_;
+        final int savedBinning;
+        final Rectangle saved;
+        if (previous != null && previous.camera == camera && previous.liveBinning == binning) {
+            // still at this binning and a band from the last run: what to put back is known
+            savedBinning = previous.binning;
+            saved = previous.roi;
+        } else {
+            if (previous != null) {
+                status("Putting " + previous.camera.getDeviceName() + " back first; the camera "
+                        + "driver can take up to a minute after a band.");
+                putBack(previous);
+            }
+            savedBinning = binningOf(camera);
+            saved = camera.getROI();
+            if (savedBinning < 1 || saved.width <= 0 || saved.height <= 0) {
+                finished("Could not read the binning and crop of " + camera.getDeviceName()
+                        + ".");
+                return;
+            }
+            if (binning != savedBinning && !camera.setBinning(binning)) {
+                restore(camera, savedBinning, saved);
+                finished(camera.getDeviceName() + " refused binning " + binning + "x" + binning
+                        + "; see the CoreLog.");
+                return;
+            }
         }
         // a binning change can reset the crop, so the band is cut from the saved one, rebinned
         final Rectangle band = LiveSliceRun.band(
                 LiveSliceRun.rebin(saved, savedBinning, binning), depth, binning);
-        if (!camera.setROI(band)) {
+        if (!band.equals(camera.getROI()) && !camera.setROI(band)) {
+            kept_ = null;
+            model_.acquisitions().setLiveBandKept(null);
             restore(camera, savedBinning, saved);
             finished(camera.getDeviceName() + " refused a band of " + band.height + " rows at row "
                     + band.y + "; see the CoreLog.");
@@ -289,9 +347,34 @@ public class DeskewedLivePanel extends Panel {
         } catch (ExecutionException e) {
             end = "Failed: " + e.getCause();
         } finally {
-            restore(camera, savedBinning, saved);
+            if (keepBand_) {
+                kept_ = new Kept(camera, savedBinning, saved, binning);
+                model_.acquisitions().setLiveBandKept(camera.getDeviceName() + " is still at "
+                        + binning + "x" + binning + " with the Deskewed Live band (Navigation "
+                        + "tab, Keep band after Stop). Untick it to put the camera back before "
+                        + "an acquisition.");
+                end += " Band kept on " + camera.getDeviceName() + "; untick Keep band to put "
+                        + "it back.";
+            } else {
+                status("Putting " + camera.getDeviceName() + " back; the camera driver can take "
+                        + "up to a minute after a band.");
+                kept_ = null;
+                restore(camera, savedBinning, saved);
+                model_.acquisitions().setLiveBandKept(null);
+            }
         }
         finished(end);
+    }
+
+    /** Puts a kept camera back to its own binning and crop, and lifts the refusal. */
+    private void putBack(final Kept kept) {
+        restore(kept.camera, kept.binning, kept.roi);
+        kept_ = null;
+        model_.acquisitions().setLiveBandKept(null);
+    }
+
+    private void status(final String text) {
+        SwingUtilities.invokeLater(() -> lblStatus_.setText(text));
     }
 
     /** Puts the binning back first, since setting it can reset the crop, then the crop. */

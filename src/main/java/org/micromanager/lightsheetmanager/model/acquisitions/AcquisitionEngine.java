@@ -36,6 +36,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -70,6 +71,8 @@ public abstract class AcquisitionEngine implements AcquisitionManager, MMAcquist
     private volatile LiveSliceRun liveRun_;
     // the live run's interval between volumes, known once setup() has the volume duration
     private volatile double liveIntervalSec_;
+    // why a camera is still cropped by Deskewed Live (Keep band after Stop); null when none is
+    private volatile String liveBandKept_;
 
     // a stop asked for before the acquisition was started, acted on by the checks in requestRun()
     // and in each engine's run()
@@ -457,7 +460,20 @@ public abstract class AcquisitionEngine implements AcquisitionManager, MMAcquist
         updateSettings();
     }
 
+    /**
+     * Refuses every run but a deskewed live one while {@code why} is not null: a camera is
+     * still at the live run's binning and band. Null lifts it.
+     */
+    public void setLiveBandKept(final String why) {
+        liveBandKept_ = why;
+    }
+
     private Future<?> requestRun(final boolean testAcquisition, final LiveSliceRun live) {
+        final String kept = liveBandKept_;
+        if (live == null && kept != null) {
+            model_.logging().reportError(kept);
+            return CompletableFuture.completedFuture(null);
+        }
         // set here and not inside the task: a Stop clicked while the task is still queued, or
         // anywhere inside setup(), must find a run in flight
         acquisitionRequested_ = true;
