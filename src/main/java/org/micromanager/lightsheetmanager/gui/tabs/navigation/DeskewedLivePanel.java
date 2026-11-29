@@ -88,9 +88,9 @@ public class DeskewedLivePanel extends Panel {
 
         cmbCamera_.setToolTipText("The one camera this live run uses.");
         cmbDepth_.setToolTipText("The camera is cropped to " + LiveSliceRun.BAND_SENSOR_ROWS
-                + " sensor rows at this depth of its current crop, which is put back on Stop. "
+                + " sensor rows at this depth of its current crop, which is restored on Stop. "
                 + "Top is the first camera rows.");
-        cmbBinning_.setToolTipText("This run only; the camera's binning is put back on Stop. "
+        cmbBinning_.setToolTipText("This run only; the camera's binning is restored on Stop. "
                 + "The readout follows the sensor rows, so binning alone is not faster: it puts "
                 + "more light in each pixel (4x4 gets 4 times what 2x2 gets), so a shorter "
                 + "exposure gives the same image.");
@@ -103,7 +103,7 @@ public class DeskewedLivePanel extends Panel {
         cbxKeepBand_.setToolTipText("After Stop, leave the camera at the live binning and crop, "
                 + "so the next Start begins at once: the camera driver can take up to a minute "
                 + "to leave them. Other acquisitions are refused until it is unticked, which "
-                + "puts the camera's own binning and crop back.");
+                + "restores the camera's original binning and crop.");
 
         // the settings on the left, Start and the status on their right: the tab is wider than
         // it is tall, and rows added below the settings fell off the window's bottom
@@ -140,13 +140,10 @@ public class DeskewedLivePanel extends Panel {
             keepBand_ = cbxKeepBand_.isSelected();
             final Kept kept = kept_;
             if (!keepBand_ && kept != null && !running_) {
-                setRunning(true, "Putting " + kept.camera.getDeviceName() + " back; the camera "
-                        + "driver can take up to a minute after a band.");
+                setRunning(true, restoring(kept.camera, kept.binning, kept.roi));
                 btnStartStop_.setEnabled(false);
-                new Thread(() -> {
-                    putBack(kept);
-                    finished("Put " + kept.camera.getDeviceName() + " back.");
-                }, "LSM deskewed live").start();
+                new Thread(() -> finished(restored(kept.camera, kept.binning, kept.roi,
+                        putBack(kept))), "LSM deskewed live").start();
             }
         });
 
@@ -308,8 +305,7 @@ public class DeskewedLivePanel extends Panel {
             saved = previous.roi;
         } else {
             if (previous != null) {
-                status("Putting " + previous.camera.getDeviceName() + " back first; the camera "
-                        + "driver can take up to a minute after a band.");
+                status(restoring(previous.camera, previous.binning, previous.roi));
                 putBack(previous);
             }
             savedBinning = binningOf(camera);
@@ -355,28 +351,30 @@ public class DeskewedLivePanel extends Panel {
         } finally {
             if (keepBand_) {
                 kept_ = new Kept(camera, savedBinning, saved, binning);
-                model_.acquisitions().setLiveBandKept(camera.getDeviceName() + " is still at "
-                        + "the Deskewed Live binning and crop (Navigation tab, Keep deskewed live "
-                        + "settings is ticked). Untick it to put the camera back before an "
-                        + "acquisition.");
-                end += " " + camera.getDeviceName() + " kept at the live settings; untick Keep "
-                        + "deskewed live settings to put it back.";
+                final String live = settings(binning, band);
+                model_.acquisitions().setLiveBandKept(camera.getDeviceName() + " still has the "
+                        + "Deskewed Live settings (" + live + "). Untick Keep deskewed live "
+                        + "settings on the Navigation tab to restore its original binning and "
+                        + "crop before an acquisition.");
+                end += " " + camera.getDeviceName() + " keeps the live settings (" + live
+                        + "); untick Keep deskewed live settings to restore its original ones.";
             } else {
-                status("Putting " + camera.getDeviceName() + " back; the camera driver can take "
-                        + "up to a minute after a band.");
+                status(restoring(camera, savedBinning, saved));
                 kept_ = null;
-                restore(camera, savedBinning, saved);
+                end += " " + restored(camera, savedBinning, saved,
+                        restore(camera, savedBinning, saved));
                 model_.acquisitions().setLiveBandKept(null);
             }
         }
         finished(end);
     }
 
-    /** Puts a kept camera back to its own binning and crop, and lifts the refusal. */
-    private void putBack(final Kept kept) {
-        restore(kept.camera, kept.binning, kept.roi);
+    /** Restores a kept camera's original binning and crop, and lifts the refusal. */
+    private boolean putBack(final Kept kept) {
+        final boolean ok = restore(kept.camera, kept.binning, kept.roi);
         kept_ = null;
         model_.acquisitions().setLiveBandKept(null);
+        return ok;
     }
 
     private void status(final String text) {
@@ -388,19 +386,47 @@ public class DeskewedLivePanel extends Panel {
         lblStatus_.setText("<html>" + text.replace("<", "&lt;") + "</html>");
     }
 
-    /** Puts the binning back first, since setting it can reset the crop, then the crop. */
-    private void restore(final CameraBase camera, final int savedBinning,
-                         final Rectangle saved) {
+    /**
+     * Restores the camera's original binning first, since setting it can reset the crop, then
+     * its original crop.
+     *
+     * @return true if both were restored; each failure has shown an error
+     */
+    private boolean restore(final CameraBase camera, final int savedBinning,
+                            final Rectangle saved) {
+        boolean ok = true;
         if (binningOf(camera) != savedBinning && !camera.setBinning(savedBinning)) {
-            model_.studio().logs().showError("Deskewed live could not put the binning of "
-                    + camera.getDeviceName() + " back to " + savedBinning + "x" + savedBinning
-                    + "; set it on the Camera tab.");
+            ok = false;
+            model_.studio().logs().showError("Deskewed live could not restore the original "
+                    + "binning of " + camera.getDeviceName() + " (" + savedBinning + "x"
+                    + savedBinning + "); set it on the Camera tab.");
         }
         if (!camera.setROI(saved)) {
-            model_.studio().logs().showError("Deskewed live could not put the crop of "
-                    + camera.getDeviceName() + " back to " + saved.width + " x " + saved.height
-                    + " at (" + saved.x + ", " + saved.y + "); set it on the Camera tab.");
+            ok = false;
+            model_.studio().logs().showError("Deskewed live could not restore the original crop "
+                    + "of " + camera.getDeviceName() + " (" + saved.width + " x " + saved.height
+                    + " at " + saved.x + ", " + saved.y + "); set it on the Camera tab.");
         }
+        return ok;
+    }
+
+    /** A binning and crop in words, e.g. "2x2, 1200 x 1200 crop". */
+    private static String settings(final int binning, final Rectangle roi) {
+        return binning + "x" + binning + ", " + roi.width + " x " + roi.height + " crop";
+    }
+
+    private static String restoring(final CameraBase camera, final int binning,
+                                    final Rectangle roi) {
+        return "Restoring the original settings of " + camera.getDeviceName() + " ("
+                + settings(binning, roi) + "); the camera driver can take up to a minute.";
+    }
+
+    private static String restored(final CameraBase camera, final int binning,
+                                   final Rectangle roi, final boolean ok) {
+        return ok ? camera.getDeviceName() + " is back to its original settings ("
+                + settings(binning, roi) + ")."
+                : "Could not restore all original settings of " + camera.getDeviceName()
+                + "; see the error.";
     }
 
     private void finished(final String status) {
