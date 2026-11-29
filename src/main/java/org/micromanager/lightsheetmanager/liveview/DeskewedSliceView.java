@@ -54,6 +54,9 @@ public final class DeskewedSliceView {
     private List<String> channelNames_ = Collections.emptyList();
     private boolean newRun_;
     private boolean warned_;
+    // per run, for the CoreLog: frames received, and whether the window was updated once
+    private long frames_;
+    private boolean shown_;
 
     // the update thread only
     private RewritableDatastore store_;
@@ -120,6 +123,8 @@ public final class DeskewedSliceView {
         channelNames_ = new ArrayList<>(channelNames);
         newRun_ = newRun;
         warned_ = false;
+        frames_ = 0;
+        shown_ = false;
         following_ = true;
     }
 
@@ -172,6 +177,11 @@ public final class DeskewedSliceView {
         slice.addPlane(z, pixels);
         pixelUm_.put(channel, pixelUm);
         changed_.add(channel);
+        if (++frames_ == 1) {
+            studio_.logs().logMessage("Deskewed slice view: first frame, channel " + channel
+                    + ", slice " + z + ", " + width + " x " + height + " at " + pixelUm
+                    + " µm; slice " + slice.width() + " x " + slice.outHeight());
+        }
     }
 
     /** Hands a live run's frames to the slices and keeps none of them. */
@@ -214,6 +224,9 @@ public final class DeskewedSliceView {
         @Override
         public void finish() {
             finished_ = true;
+            synchronized (DeskewedSliceView.this) {
+                studio_.logs().logMessage("Deskewed live: " + frames_ + " frames received");
+            }
             detach();
         }
 
@@ -255,18 +268,35 @@ public final class DeskewedSliceView {
             } else if (display_.isClosed()) {
                 return; // closed by the operator: it opens again with the next run
             }
+            int max = 0;
             for (int i = 0; i < channels.size(); i++) {
                 final DepthSlice slice = slices.get(i);
                 // copied outside the lock, so the acquisition thread never waits on it: a row
                 // written meanwhile may show half old, half new until the next update
-                store_.putImage(studio_.data().createImage(slice.copyPixels(),
+                final short[] pixels = slice.copyPixels();
+                if (!shown_) {
+                    for (final short v : pixels) {
+                        max = Math.max(max, v & 0xFFFF);
+                    }
+                }
+                store_.putImage(studio_.data().createImage(pixels,
                         slice.width(), slice.outHeight(), 2, 1,
                         studio_.data().coordsBuilder().channel(channels.get(i)).build(),
                         studio_.data().metadataBuilder().pixelSizeUm(pixelUm.get(i)).build()));
             }
-        } catch (Exception e) {
-            // on the update thread: an exception would cancel the schedule
-            warnOnce("could not update the window: " + e);
+            if (!shown_) {
+                shown_ = true;
+                studio_.logs().logMessage("Deskewed slice view: window updated, channels "
+                        + channels + ", brightest pixel " + max);
+            }
+        } catch (Throwable t) {
+            // on the update thread, anything thrown cancels the schedule and the window stays
+            // empty with nothing in the CoreLog; logged once per run, with its stack
+            if (!shown_) {
+                shown_ = true;
+                studio_.logs().logError(t instanceof Exception ? (Exception) t : new Exception(t),
+                        "Deskewed slice view: could not update the window");
+            }
         }
     }
 

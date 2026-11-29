@@ -73,6 +73,9 @@ public class DeskewedLivePanel extends Panel {
         btnStartStop_.registerListener(() -> {
             if (running_) {
                 model_.acquisitions().requestStop();
+                // the run ends first, then the crop goes back, which can take a while
+                btnStartStop_.setEnabled(false);
+                lblStatus_.setText("Stopping; putting the crop back...");
             } else {
                 start();
             }
