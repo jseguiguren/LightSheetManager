@@ -227,16 +227,31 @@ public class DeskewedLivePanel extends Panel {
         try {
             // from the Core, not CameraBase.getROI, which shows an error dialog on a failed read
             final Rectangle roi = model_.studio().core().getROI(camera.getDeviceName());
-            final double pixel = model_.studio().core().getPixelSizeUm(); // binned (MMCore.cpp)
-            if (roi == null || binning < 1 || !(pixel > 0.0)) {
+            // the Core camera's preset times the Core camera's binning, which may not be this
+            // camera's (MMCore.cpp:5954-5960, mmCoreAndDevices @ 61567cf)
+            final double pixel = model_.studio().core().getPixelSizeUm();
+            final int coreBinning = coreCameraBinning();
+            if (roi == null || binning < 1 || coreBinning < 1 || !(pixel > 0.0)) {
                 return new double[] {0, 0};
             }
             return new double[] {
                     Math.min(LiveSliceRun.BAND_SENSOR_ROWS, roi.height * binning),
-                    pixel / binning};
+                    pixel / coreBinning};
         } catch (Exception e) {
             return new double[] {0, 0};
         }
+    }
+
+    /** The Core camera's binning if it is an imaging camera, else 0: its pixel size is not ours. */
+    private int coreCameraBinning() throws Exception {
+        final String coreCamera = model_.studio().core().getCameraDevice();
+        for (final String role : model_.devices().imagingCameraNames()) {
+            final CameraBase camera = camera(role);
+            if (camera != null && camera.getDeviceName().equals(coreCamera)) {
+                return binningOf(camera);
+            }
+        }
+        return 0;
     }
 
     /** Both ranges the slices give, as the Experiment Setup tab's Volume panel shows them. */
@@ -296,6 +311,10 @@ public class DeskewedLivePanel extends Panel {
 
     private void runLive(final CameraBase camera, final SliceDepth depth, final int binning,
                          final LiveSliceRun run) {
+        // refuse other runs from now: the camera is at the live binning and band before the
+        // live run starts, and a crop change can take a minute (D-73)
+        model_.acquisitions().setLiveBandKept("Deskewed Live is setting up "
+                + camera.getDeviceName() + "; wait for it, or Stop it, before an acquisition.");
         final Kept previous = kept_;
         final int savedBinning;
         final Rectangle saved;
@@ -311,12 +330,14 @@ public class DeskewedLivePanel extends Panel {
             savedBinning = binningOf(camera);
             saved = camera.getROI();
             if (savedBinning < 1 || saved.width <= 0 || saved.height <= 0) {
+                model_.acquisitions().setLiveBandKept(null);
                 finished("Could not read the binning and crop of " + camera.getDeviceName()
                         + ".");
                 return;
             }
             if (binning != savedBinning && !camera.setBinning(binning)) {
                 restore(camera, savedBinning, saved);
+                model_.acquisitions().setLiveBandKept(null);
                 finished(camera.getDeviceName() + " refused binning " + binning + "x" + binning
                         + "; see the CoreLog.");
                 return;

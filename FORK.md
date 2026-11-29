@@ -59,7 +59,10 @@ Upstream: `candidate` (not proposed yet), a pull request link with its state, or
   - The first binning or crop change after a run on a narrow band takes 43 to 77 s inside the PVCAM
     adapter, right after it resizes its frame buffer (about 1100 frames for a 4x4, 64-row band); the
     same change takes 4 to 6 s before a run. "Keep deskewed live settings" avoids it between live
-    runs. While it is ticked, every other run is refused, so no acquisition runs on the band.
+    runs. While it is ticked, and while a live run sets the camera up, every other run from this
+    window is refused, so no acquisition runs on the band. The refusal does not reach scapecontrol:
+    it builds its own `LightSheetManager` instance (scapecontrol D-95), so a scapecontrol run would
+    acquire on the band. Untick it before running from scapecontrol.
   - Readout follows the sensor rows whatever the binning, so binning speeds a volume up only through
     the shorter exposure its larger pixels allow. Measured frames: about 11.3 ms on the 2x2 band at
     10 ms exposure, about 6 ms on the 4x4 band.

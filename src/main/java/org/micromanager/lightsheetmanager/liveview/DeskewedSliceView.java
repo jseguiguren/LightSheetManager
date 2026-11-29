@@ -56,9 +56,11 @@ public final class DeskewedSliceView {
     private List<String> channelNames_ = Collections.emptyList();
     private boolean newRun_;
     private boolean warned_;
-    // per run, for the CoreLog: frames received, and whether the window was updated once
+    // per run, for the CoreLog: frames received, whether the window was updated once, and
+    // whether an update failure was logged; the flags are also written by the update thread
     private long frames_;
-    private boolean shown_;
+    private volatile boolean shown_;
+    private volatile boolean failureLogged_;
 
     // one ImageJ window per channel slot; the EDT only
     private final Map<Integer, ImagePlus> windows_ = new HashMap<>();
@@ -125,6 +127,7 @@ public final class DeskewedSliceView {
         warned_ = false;
         frames_ = 0;
         shown_ = false;
+        failureLogged_ = false;
         following_ = true;
     }
 
@@ -288,9 +291,10 @@ public final class DeskewedSliceView {
             }
         } catch (Throwable t) {
             // on the update thread, anything thrown cancels the schedule and the window stays
-            // empty with nothing in the CoreLog; logged once per run, with its stack
-            if (!shown_) {
-                shown_ = true;
+            // empty with nothing in the CoreLog; logged once per run, with its stack, also after
+            // updates that worked
+            if (!failureLogged_) {
+                failureLogged_ = true;
                 studio_.logs().logError(t instanceof Exception ? (Exception) t : new Exception(t),
                         "Deskewed slice view: could not update the window");
             }
