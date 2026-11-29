@@ -26,11 +26,19 @@ public class DeskewedLivePanel extends Panel {
 
     private static final SliceDepth[] DEPTHS = {
             SliceDepth.TOP, SliceDepth.MIDDLE, SliceDepth.BOTTOM};
+    // the Experiment Setup tab's Volume panel's choice, with its words
+    private static final String EFFECTIVE = "Effective range";
+    private static final String ACTUAL = "Actual range";
 
     private final LightSheetManager model_;
     private final ComboBox<String> cmbCamera_;
     private final ComboBox<SliceDepth> cmbDepth_;
+    private final ComboBox<String> cmbBinning_;
+    // the factors cmbBinning_ lists, in its order; the EDT only
+    private int[] binnings_ = new int[0];
+    private final ComboBox<String> cmbMeaning_;
     private final Spinner spnScanUm_;
+    private final JLabel lblScan_;
     private final Spinner spnExposureMs_;
     private final Button btnStartStop_;
     private final JLabel lblStatus_;
@@ -45,30 +53,54 @@ public class DeskewedLivePanel extends Panel {
         cmbCamera_ = new ComboBox<>(model_.devices().imagingCameraNames(),
                 model_.devices().firstActiveCameraName(), 120, 20);
         cmbDepth_ = new ComboBox<>(DEPTHS, SliceDepth.MIDDLE, 90, 20);
+        cmbBinning_ = new ComboBox<>(new String[0], null, 90, 20);
+        cmbMeaning_ = new ComboBox<>(new String[] {EFFECTIVE, ACTUAL},
+                model_.pluginSettings().isVolumeFullCoverage() ? EFFECTIVE : ACTUAL, 125, 22);
         spnScanUm_ = Spinner.createDoubleSpinner(currentScanUm(settings), 1.0, 10000.0, 10.0);
+        lblScan_ = new JLabel(" ");
         spnExposureMs_ = Spinner.createDoubleSpinner(
                 settings.slice().sampleExposure(), 0.25, 1000.0, 0.25);
         btnStartStop_ = new Button("Start Deskewed Live", 160, 30);
         lblStatus_ = new JLabel(" ");
 
         cmbCamera_.setToolTipText("The one camera this live run uses.");
-        cmbDepth_.setToolTipText("The camera is cropped to " + LiveSliceRun.BAND_ROWS
-                + " rows at this depth of its current crop, which is put back on Stop. Top is "
-                + "the first camera rows.");
-        spnScanUm_.setToolTipText("The scan along the sample, in µm, at the acquisition "
-                + "settings' slice step. This run only.");
+        cmbDepth_.setToolTipText("The camera is cropped to " + LiveSliceRun.BAND_SENSOR_ROWS
+                + " sensor rows at this depth of its current crop, which is put back on Stop. "
+                + "Top is the first camera rows.");
+        cmbBinning_.setToolTipText("This run only; the camera's binning is put back on Stop. "
+                + "The readout follows the sensor rows, so binning alone is not faster: it puts "
+                + "more light in each pixel (4x4 gets 4 times what 2x2 gets), so a shorter "
+                + "exposure gives the same image.");
+        cmbMeaning_.setToolTipText("Effective range: the region every row of the band covers; "
+                + "the scan adds g = half the band height x pixel size x sin(angle) at both ends. "
+                + "Actual range: the scan itself, 2g included. This run only.");
+        spnScanUm_.setToolTipText("Length along the scan, at the acquisition settings' slice "
+                + "step. This run only.");
         spnExposureMs_.setToolTipText("The sample exposure per slice. This run only.");
 
         add(new JLabel("Camera:"), "");
         add(cmbCamera_, "wrap");
         add(new JLabel("Depth:"), "");
         add(cmbDepth_, "wrap");
-        add(new JLabel("Scan (µm):"), "");
-        add(spnScanUm_, "wrap");
+        add(new JLabel("Binning:"), "");
+        add(cmbBinning_, "wrap");
+        add(cmbMeaning_, "");
+        add(spnScanUm_, "split 2");
+        add(new JLabel("µm"), "wrap");
+        add(lblScan_, "span 2, w 250!, wrap");
         add(new JLabel("Exposure (ms):"), "");
         add(spnExposureMs_, "wrap");
         add(btnStartStop_, "span 2, wrap");
         add(lblStatus_, "span 2");
+
+        spnScanUm_.registerListener(this::showScan);
+        cmbMeaning_.registerListener(this::showScan);
+        cmbCamera_.registerListener(() -> {
+            showBinnings();
+            showScan();
+        });
+        showBinnings();
+        showScan();
 
         btnStartStop_.registerListener(() -> {
             if (running_) {
@@ -92,6 +124,101 @@ public class DeskewedLivePanel extends Panel {
         }
     }
 
+    private CameraBase camera(final String role) {
+        return role == null ? null : model_.devices().device2(role, CameraBase.class).orElse(null);
+    }
+
+    /** The camera's binning factor, or 0 if it cannot be read. */
+    private static int binningOf(final CameraBase camera) {
+        try {
+            return camera.getBinning();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** Lists the binnings the chosen camera offers, with its current one selected. */
+    private void showBinnings() {
+        final CameraBase camera = camera(cmbCamera_.getSelected());
+        cmbBinning_.removeAllItems();
+        binnings_ = camera == null ? new int[0] : camera.getAllowedBinnings();
+        for (final int factor : binnings_) {
+            cmbBinning_.addItem(factor + "x" + factor);
+        }
+        final int current = camera == null ? 0 : binningOf(camera);
+        for (int i = 0; i < binnings_.length; i++) {
+            if (binnings_[i] == current) {
+                cmbBinning_.setSelectedIndex(i);
+            }
+        }
+    }
+
+    /** The binning chosen for the run, or 0 if none is listed. */
+    private int chosenBinning() {
+        final int index = cmbBinning_.getSelectedIndex();
+        return index >= 0 && index < binnings_.length ? binnings_[index] : 0;
+    }
+
+    /**
+     * The slices for the scan typed. The band's reach g comes from its sensor rows and the
+     * unbinned pixel size, so it is the same at every binning.
+     */
+    private int slices(final ScapeAcquisitionSettings settings, final String role) {
+        final double[] band = bandSensorRowsAndPixel(role);
+        return LiveSliceRun.slicesFor(spnScanUm_.getDouble(),
+                EFFECTIVE.equals(cmbMeaning_.getSelected()), (int) band[0], band[1],
+                settings.stageScan().firstViewAngle(), settings.volume().sliceStepSize());
+    }
+
+    /**
+     * The band's height in sensor rows ({@link LiveSliceRun#BAND_SENSOR_ROWS}, or the crop if
+     * lower) and the unbinned pixel size; zeros if the crop, binning or pixel size is unknown.
+     */
+    private double[] bandSensorRowsAndPixel(final String role) {
+        final CameraBase camera = camera(role);
+        if (camera == null) {
+            return new double[] {0, 0};
+        }
+        final int binning = binningOf(camera);
+        try {
+            // from the Core, not CameraBase.getROI, which shows an error dialog on a failed read
+            final Rectangle roi = model_.studio().core().getROI(camera.getDeviceName());
+            final double pixel = model_.studio().core().getPixelSizeUm(); // binned (MMCore.cpp)
+            if (roi == null || binning < 1 || !(pixel > 0.0)) {
+                return new double[] {0, 0};
+            }
+            return new double[] {
+                    Math.min(LiveSliceRun.BAND_SENSOR_ROWS, roi.height * binning),
+                    pixel / binning};
+        } catch (Exception e) {
+            return new double[] {0, 0};
+        }
+    }
+
+    /** Both ranges the slices give, as the Experiment Setup tab's Volume panel shows them. */
+    private void showScan() {
+        final ScapeAcquisitionSettings settings = model_.acquisitions().settings();
+        final String role = cmbCamera_.getSelected();
+        final double alpha = settings.stageScan().firstViewAngle();
+        try {
+            final int slices = slices(settings, role);
+            final double lateral = VolumeRange.lateralStepUm(
+                    settings.volume().sliceStepSize(), alpha);
+            final double actual = VolumeRange.rangeFor(slices, lateral);
+            final double[] band = bandSensorRowsAndPixel(role);
+            final int rows = (int) band[0];
+            final String reach = rows > 0
+                    ? String.format(", effective %.1f µm<br>g %.1f µm for %d sensor rows, ",
+                            actual - 2 * VolumeRange.extraPerEndUm(rows, band[1], alpha),
+                            VolumeRange.extraPerEndUm(rows, band[1], alpha), rows)
+                    : "<br>";
+            lblScan_.setText(String.format("<html>%d slices: actual %.1f µm%s"
+                    + "%.3f µm along the scan</html>", slices, actual, reach, lateral));
+        } catch (IllegalArgumentException e) {
+            lblScan_.setText("<html>" + e.getMessage().replace("<", "&lt;") + "</html>");
+        }
+    }
+
     private void start() {
         if (model_.acquisitions().isRunning()) {
             lblStatus_.setText("An acquisition is running.");
@@ -102,35 +229,46 @@ public class DeskewedLivePanel extends Panel {
         final SliceDepth depth = cmbDepth_.getSelected();
         final LiveSliceRun run;
         try {
-            final double lateralUm = VolumeRange.lateralStepUm(
-                    settings.volume().sliceStepSize(), settings.stageScan().firstViewAngle());
-            run = new LiveSliceRun(role, spnExposureMs_.getDouble(),
-                    VolumeRange.slicesFor(spnScanUm_.getDouble(), lateralUm));
+            run = new LiveSliceRun(role, spnExposureMs_.getDouble(), slices(settings, role));
         } catch (IllegalArgumentException e) {
             lblStatus_.setText(e.getMessage());
             return;
         }
-        final CameraBase camera = model_.devices().device2(role, CameraBase.class).orElse(null);
+        final CameraBase camera = camera(role);
         if (camera == null) {
             lblStatus_.setText("No camera is assigned to " + role + ".");
+            return;
+        }
+        final int binning = chosenBinning();
+        if (binning < 1) {
+            lblStatus_.setText(camera.getDeviceName() + " lists no binning.");
             return;
         }
         setRunning(true, "Cropping " + camera.getDeviceName() + "...");
         btnStartStop_.setEnabled(false); // until the run is requested, there is nothing to stop
         // off the EDT: an ROI change can take a long time (77 s once at the rig, D-73)
-        new Thread(() -> runLive(camera, depth, run), "LSM deskewed live").start();
+        new Thread(() -> runLive(camera, depth, binning, run), "LSM deskewed live").start();
     }
 
-    private void runLive(final CameraBase camera, final SliceDepth depth,
+    private void runLive(final CameraBase camera, final SliceDepth depth, final int binning,
                          final LiveSliceRun run) {
+        final int savedBinning = binningOf(camera);
         final Rectangle saved = camera.getROI();
-        if (saved.width <= 0 || saved.height <= 0) {
-            finished("Could not read the crop of " + camera.getDeviceName() + ".");
+        if (savedBinning < 1 || saved.width <= 0 || saved.height <= 0) {
+            finished("Could not read the binning and crop of " + camera.getDeviceName() + ".");
             return;
         }
-        final Rectangle band = LiveSliceRun.band(saved, depth);
+        if (binning != savedBinning && !camera.setBinning(binning)) {
+            restore(camera, savedBinning, saved);
+            finished(camera.getDeviceName() + " refused binning " + binning + "x" + binning
+                    + "; see the CoreLog.");
+            return;
+        }
+        // a binning change can reset the crop, so the band is cut from the saved one, rebinned
+        final Rectangle band = LiveSliceRun.band(
+                LiveSliceRun.rebin(saved, savedBinning, binning), depth, binning);
         if (!camera.setROI(band)) {
-            restore(camera, saved);
+            restore(camera, savedBinning, saved);
             finished(camera.getDeviceName() + " refused a band of " + band.height + " rows at row "
                     + band.y + "; see the CoreLog.");
             return;
@@ -140,8 +278,9 @@ public class DeskewedLivePanel extends Panel {
             final Future<?> done = model_.acquisitions().requestLiveSlice(run);
             SwingUtilities.invokeLater(() -> {
                 btnStartStop_.setEnabled(true);
-                lblStatus_.setText("Running: " + camera.getDeviceName() + ", rows " + band.y
-                        + " to " + (band.y + band.height - 1) + ".");
+                lblStatus_.setText("Running: " + camera.getDeviceName() + " at " + binning + "x"
+                        + binning + ", rows " + band.y + " to " + (band.y + band.height - 1)
+                        + ".");
             });
             done.get();
         } catch (InterruptedException e) {
@@ -150,12 +289,19 @@ public class DeskewedLivePanel extends Panel {
         } catch (ExecutionException e) {
             end = "Failed: " + e.getCause();
         } finally {
-            restore(camera, saved);
+            restore(camera, savedBinning, saved);
         }
         finished(end);
     }
 
-    private void restore(final CameraBase camera, final Rectangle saved) {
+    /** Puts the binning back first, since setting it can reset the crop, then the crop. */
+    private void restore(final CameraBase camera, final int savedBinning,
+                         final Rectangle saved) {
+        if (binningOf(camera) != savedBinning && !camera.setBinning(savedBinning)) {
+            model_.studio().logs().showError("Deskewed live could not put the binning of "
+                    + camera.getDeviceName() + " back to " + savedBinning + "x" + savedBinning
+                    + "; set it on the Camera tab.");
+        }
         if (!camera.setROI(saved)) {
             model_.studio().logs().showError("Deskewed live could not put the crop of "
                     + camera.getDeviceName() + " back to " + saved.width + " x " + saved.height
@@ -173,8 +319,13 @@ public class DeskewedLivePanel extends Panel {
         btnStartStop_.setText(running ? "Stop Deskewed Live" : "Start Deskewed Live");
         cmbCamera_.setEnabled(!running);
         cmbDepth_.setEnabled(!running);
+        cmbBinning_.setEnabled(!running);
+        cmbMeaning_.setEnabled(!running);
         spnScanUm_.setEnabled(!running);
         spnExposureMs_.setEnabled(!running);
         lblStatus_.setText(status);
+        if (!running) {
+            showBinnings(); // the camera's own binning again, as put back
+        }
     }
 }
