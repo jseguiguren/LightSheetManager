@@ -18,14 +18,14 @@ public class LiveSliceRunTest {
     public void middleBandIsCentred() {
         // row 599.5 of 1200: 128 rows from 535.5, rounded
         assertEquals(new Rectangle(0, 536, 1200, 128),
-                LiveSliceRun.band(FULL, SliceDepth.MIDDLE));
+                LiveSliceRun.band(FULL, SliceDepth.MIDDLE, 2));
     }
 
     @Test
     public void topAndBottomBandsStayInsideTheCrop() {
         final Rectangle crop = new Rectangle(100, 200, 800, 300);
-        final Rectangle top = LiveSliceRun.band(crop, SliceDepth.TOP);
-        final Rectangle bottom = LiveSliceRun.band(crop, SliceDepth.BOTTOM);
+        final Rectangle top = LiveSliceRun.band(crop, SliceDepth.TOP, 2);
+        final Rectangle bottom = LiveSliceRun.band(crop, SliceDepth.BOTTOM, 2);
         assertEquals(new Rectangle(100, 200, 800, 128), top); // 10% in is too close to the edge
         assertEquals(new Rectangle(100, 372, 800, 128), bottom);
         assertTrue(top.y < bottom.y);
@@ -34,12 +34,12 @@ public class LiveSliceRunTest {
     @Test
     public void aCropNoTallerThanTheBandIsKept() {
         final Rectangle crop = new Rectangle(0, 10, 1200, 100);
-        assertEquals(crop, LiveSliceRun.band(crop, SliceDepth.TOP));
+        assertEquals(crop, LiveSliceRun.band(crop, SliceDepth.TOP, 2));
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void offIsNoDepth() {
-        LiveSliceRun.band(FULL, SliceDepth.OFF);
+        LiveSliceRun.band(FULL, SliceDepth.OFF, 2);
     }
 
     @Test
@@ -93,5 +93,38 @@ public class LiveSliceRunTest {
     @Test(expected = IllegalArgumentException.class)
     public void refusesASingleSlice() {
         new LiveSliceRun("ImagingCamera1", 10.0, 1);
+    }
+
+    @Test
+    public void actualRangeIsTheScan() {
+        // 1 um step at 49.5 deg is 1.540 um along the scan: 100 um is 64.9 steps, so 65 slices
+        assertEquals(65, LiveSliceRun.slicesFor(100.0, false, 128, 0.391, 49.5, 1.0));
+    }
+
+    @Test
+    public void effectiveRangeAddsTheBandsReachAtBothEnds() {
+        // g = 64 rows x 0.391 um x sin(49.5) = 19.03 um: the scan is 138.06 um, 89.7 steps
+        assertEquals(91, LiveSliceRun.slicesFor(100.0, true, 128, 0.391, 49.5, 1.0));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void effectiveRangeNeedsAPixelSize() {
+        LiveSliceRun.slicesFor(100.0, true, 128, 0.0, 49.5, 1.0);
+    }
+
+    @Test
+    public void theBandIsTheSameSensorRowsAtEveryBinning() {
+        assertEquals(256, LiveSliceRun.bandRows(1));
+        assertEquals(128, LiveSliceRun.bandRows(2));
+        assertEquals(64, LiveSliceRun.bandRows(4));
+        assertEquals(new Rectangle(0, 268, 600, 64),
+                LiveSliceRun.band(new Rectangle(0, 0, 600, 600), SliceDepth.MIDDLE, 4));
+    }
+
+    @Test
+    public void rebinKeepsThePartOfTheSensor() {
+        assertEquals(new Rectangle(0, 0, 600, 600), LiveSliceRun.rebin(FULL, 2, 4));
+        assertEquals(new Rectangle(200, 100, 2000, 400),
+                LiveSliceRun.rebin(new Rectangle(100, 50, 1000, 200), 2, 1));
     }
 }

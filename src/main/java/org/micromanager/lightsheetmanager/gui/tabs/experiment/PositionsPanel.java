@@ -58,7 +58,8 @@ public class PositionsPanel extends Panel {
 
     private void addCurrentPosition() {
         final Studio studio = model_.studio();
-        if (model_.acquisitions().isRunning()) {
+        // a deskewed live run uses no positions: finding them during one is what it is for
+        if (model_.acquisitions().isRunning() && !model_.acquisitions().isLiveSliceRunning()) {
             studio.logs().showError("No position added during an acquisition.");
             return;
         }
@@ -94,7 +95,7 @@ public class PositionsPanel extends Panel {
     }
 
     private void clear() {
-        if (model_.acquisitions().isRunning()) {
+        if (model_.acquisitions().isRunning() && !model_.acquisitions().isLiveSliceRunning()) {
             model_.studio().logs().showError("The positions cannot be cleared during an acquisition.");
             return;
         }

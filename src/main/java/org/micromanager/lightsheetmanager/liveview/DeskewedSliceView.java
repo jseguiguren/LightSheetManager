@@ -1,6 +1,9 @@
 package org.micromanager.lightsheetmanager.liveview;
 
 import com.google.common.eventbus.Subscribe;
+import ij.ImagePlus;
+import ij.measure.Calibration;
+import ij.process.ShortProcessor;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -12,6 +15,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import javax.swing.SwingUtilities;
 import mmcorej.TaggedImage;
 import mmcorej.org.json.JSONObject;
 import org.micromanager.Studio;
@@ -21,8 +25,6 @@ import org.micromanager.acqj.main.Acquisition;
 import org.micromanager.data.DataProviderHasNewImageEvent;
 import org.micromanager.data.Datastore;
 import org.micromanager.data.Image;
-import org.micromanager.data.RewritableDatastore;
-import org.micromanager.display.DisplayWindow;
 import org.micromanager.lightsheetmanager.gui.tabs.experiment.VolumeRange;
 
 /**
@@ -54,11 +56,14 @@ public final class DeskewedSliceView {
     private List<String> channelNames_ = Collections.emptyList();
     private boolean newRun_;
     private boolean warned_;
+    // per run, for the CoreLog: frames received, whether the window was updated once, and
+    // whether an update failure was logged; the flags are also written by the update thread
+    private long frames_;
+    private volatile boolean shown_;
+    private volatile boolean failureLogged_;
 
-    // the update thread only
-    private RewritableDatastore store_;
-    private DisplayWindow display_;
-    private List<String> storeChannelNames_;
+    // one ImageJ window per channel slot; the EDT only
+    private final Map<Integer, ImagePlus> windows_ = new HashMap<>();
 
     public DeskewedSliceView(final Studio studio, final Supplier<SliceDepth> depth) {
         studio_ = studio;
@@ -120,6 +125,9 @@ public final class DeskewedSliceView {
         channelNames_ = new ArrayList<>(channelNames);
         newRun_ = newRun;
         warned_ = false;
+        frames_ = 0;
+        shown_ = false;
+        failureLogged_ = false;
         following_ = true;
     }
 
@@ -172,6 +180,11 @@ public final class DeskewedSliceView {
         slice.addPlane(z, pixels);
         pixelUm_.put(channel, pixelUm);
         changed_.add(channel);
+        if (++frames_ == 1) {
+            studio_.logs().logMessage("Deskewed slice view: first frame, channel " + channel
+                    + ", slice " + z + ", " + width + " x " + height + " at " + pixelUm
+                    + " µm; slice " + slice.width() + " x " + slice.outHeight());
+        }
     }
 
     /** Hands a live run's frames to the slices and keeps none of them. */
@@ -214,6 +227,9 @@ public final class DeskewedSliceView {
         @Override
         public void finish() {
             finished_ = true;
+            synchronized (DeskewedSliceView.this) {
+                studio_.logs().logMessage("Deskewed live: " + frames_ + " frames received");
+            }
             detach();
         }
 
@@ -249,37 +265,73 @@ public final class DeskewedSliceView {
                 newRun = newRun_;
                 newRun_ = false;
             }
-            if (store_ == null || !names.equals(storeChannelNames_)
-                    || (newRun && display_.isClosed())) {
-                open(names);
-            } else if (display_.isClosed()) {
-                return; // closed by the operator: it opens again with the next run
-            }
+            int max = 0;
             for (int i = 0; i < channels.size(); i++) {
                 final DepthSlice slice = slices.get(i);
                 // copied outside the lock, so the acquisition thread never waits on it: a row
                 // written meanwhile may show half old, half new until the next update
-                store_.putImage(studio_.data().createImage(slice.copyPixels(),
-                        slice.width(), slice.outHeight(), 2, 1,
-                        studio_.data().coordsBuilder().channel(channels.get(i)).build(),
-                        studio_.data().metadataBuilder().pixelSizeUm(pixelUm.get(i)).build()));
+                final short[] pixels = slice.copyPixels();
+                if (!shown_) {
+                    for (final short v : pixels) {
+                        max = Math.max(max, v & 0xFFFF);
+                    }
+                }
+                final int channel = channels.get(i);
+                final String name = channel < names.size() ? names.get(channel)
+                        : "channel " + channel;
+                final double um = pixelUm.get(i);
+                // waits for the EDT, so a busy display slows the updates instead of queueing them
+                SwingUtilities.invokeAndWait(() -> show(channel, name, slice.width(),
+                        slice.outHeight(), pixels, um, newRun));
             }
-        } catch (Exception e) {
-            // on the update thread: an exception would cancel the schedule
-            warnOnce("could not update the window: " + e);
+            if (!shown_) {
+                shown_ = true;
+                studio_.logs().logMessage("Deskewed slice view: window updated, channels "
+                        + channels + ", brightest pixel " + max);
+            }
+        } catch (Throwable t) {
+            // on the update thread, anything thrown cancels the schedule and the window stays
+            // empty with nothing in the CoreLog; logged once per run, with its stack, also after
+            // updates that worked
+            if (!failureLogged_) {
+                failureLogged_ = true;
+                studio_.logs().logError(t instanceof Exception ? (Exception) t : new Exception(t),
+                        "Deskewed slice view: could not update the window");
+            }
         }
     }
 
-    private void open(final List<String> channelNames) throws Exception {
-        if (store_ != null) {
-            store_.close();
+    /**
+     * Shows one channel's slice in its ImageJ window, opening it the first time. A plain ImageJ
+     * window: a Micro-Manager display of a rewritable store stayed at "Waiting for image" at the
+     * rig (2026-11-29) while every update went into the store without an error. EDT only.
+     */
+    private void show(final int channel, final String name, final int width, final int height,
+                      final short[] pixels, final double pixelUm, final boolean newRun) {
+        ImagePlus image = windows_.get(channel);
+        final boolean closed = image == null || image.getWindow() == null;
+        if (closed && image != null && !newRun) {
+            return; // closed by the operator: it opens again with the next run
         }
-        store_ = studio_.data().createRewritableRAMDatastore();
-        store_.setSummaryMetadata(studio_.data().summaryMetadataBuilder()
-                .channelNames(channelNames).build());
-        storeChannelNames_ = channelNames;
-        display_ = studio_.displays().createDisplay(store_);
-        display_.setCustomTitle("Deskewed slice - not saved");
+        if (closed || image.getWidth() != width || image.getHeight() != height) {
+            if (image != null) {
+                image.close();
+            }
+            image = new ImagePlus("Deskewed slice - " + name + " - not saved",
+                    new ShortProcessor(width, height, pixels, null));
+            final Calibration calibration = image.getCalibration();
+            calibration.pixelWidth = pixelUm;
+            calibration.pixelHeight = pixelUm;
+            calibration.setUnit("um");
+            windows_.put(channel, image);
+            image.show();
+        } else {
+            image.getProcessor().setPixels(pixels);
+        }
+        // shortcut: autoscaled on every update like a live view; keep the operator's display
+        // range instead if they want to compare brightness between depths
+        image.getProcessor().resetMinAndMax();
+        image.updateAndDraw();
     }
 
     private synchronized void warnOnce(final String message) {
