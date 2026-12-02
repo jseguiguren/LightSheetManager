@@ -473,6 +473,11 @@ public abstract class AcquisitionEngine implements AcquisitionManager, MMAcquist
         liveBandKept_ = why;
     }
 
+    /** Why a camera is still at a deskewed live run's binning and band, or null. */
+    public String liveBandKept() {
+        return liveBandKept_;
+    }
+
     private Future<?> requestRun(final boolean testAcquisition, final LiveSliceRun live) {
         final String kept = liveBandKept_;
         if (live == null && kept != null) {

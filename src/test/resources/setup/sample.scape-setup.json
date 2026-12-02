@@ -1,0 +1,200 @@
+{
+  "schema": "scape-setup",
+  "version": 1,
+  "written": "2026-12-02T16:00:00+01:00",
+  "software": {
+    "lsm": "0.8.22",
+    "studio": "2.0.3 20261103",
+    "mmcore": "MMCore version 12.5.1",
+    "config_file": "mm2p0_pluginTest_v4.cfg"
+  },
+  "acquisition": {
+    "slice": {
+      "period": 10.0,
+      "sampleExposure": 1.0,
+      "periodMinimized": false
+    },
+    "sheetCalibration": {
+      "imagingCenter": 0.0,
+      "sheetWidth": 0.0,
+      "sheetOffset": 0.0,
+      "autoSheetWidthEnabled": false,
+      "autoSheetWidthPerPixel": 0.0,
+      "scanSpeed": 0.0,
+      "scanOffset": 0.0
+    },
+    "sliceCalibration": {
+      "slope": 0.0,
+      "offset": 0.0
+    },
+    "useHardwareTimePoints": false,
+    "useAdvancedTiming": false,
+    "saveNamePrefix": "Experiment",
+    "saveDirectory": "",
+    "saveDuringAcq": false,
+    "demoMode": false,
+    "saveMode": "ND_TIFF",
+    "cameraMode": "EDGE",
+    "imagingCameraOrder": [
+      {
+        "name": "ImagingCamera2",
+        "isActive": true
+      },
+      {
+        "name": "ImagingCamera1",
+        "isActive": true
+      }
+    ],
+    "useMultiplePositions": false,
+    "postMoveDelay": 0,
+    "useTimePoints": false,
+    "separateTimePoints": false,
+    "numTimePoints": 1,
+    "timePointIntervalSec": 0.0,
+    "acquisitionMode": "NO_SCAN",
+    "autofocus": {
+      "enabled": false,
+      "numImages": 10,
+      "stepSizeUm": 1.0,
+      "showImages": false,
+      "showGraph": false,
+      "mode": "FIXED_PIEZO_SWEEP_SLICE",
+      "scoringMethod": "VOLATH5",
+      "channel": ""
+    },
+    "channels": {
+      "enabled": false,
+      "mode": "VOLUME",
+      "group": "",
+      "groups": {}
+    },
+    "volume": {
+      "firstView": 1,
+      "numViews": 1,
+      "slicesPerView": 10,
+      "delayBeforeView": 50.0,
+      "sliceStepSize": 1.0,
+      "startPosition": 0.0,
+      "centerPosition": 0.0,
+      "endPosition": 0.0
+    },
+    "timing": {
+      "scansPerSlice": 1,
+      "delayBeforeScanMs": 0.0,
+      "scanDurationMs": 10.0,
+      "delayBeforeLaserMs": 1.0,
+      "laserTriggerDurationMs": 1.0,
+      "delayBeforeCameraMs": 0.0,
+      "cameraTriggerDurationMs": 1.0,
+      "cameraExposureMs": 1.0,
+      "sliceDurationMs": 10.0,
+      "alternateScanDirection": false
+    },
+    "stageScan": {
+      "enabled": false,
+      "accelerationFactor": 1.0,
+      "overshootDistance": 0,
+      "retraceSpeed": 67.0,
+      "firstViewAngle": 49.5,
+      "returnToStart": false,
+      "fromCurrentPosition": false,
+      "fromNegativeDirection": false
+    }
+  },
+  "plugin": {
+    "isPollingPositions": true,
+    "acquireFailQuietly": false,
+    "joystick": {
+      "joystick": "None",
+      "leftWheel": "None",
+      "rightWheel": "None"
+    },
+    "xyzGrid": {
+      "useX": false,
+      "useY": false,
+      "useZ": false,
+      "startX": 0.0,
+      "startY": 0.0,
+      "startZ": 0.0,
+      "stopX": 0.0,
+      "stopY": 0.0,
+      "stopZ": 0.0,
+      "deltaX": 0.0,
+      "deltaY": 0.0,
+      "deltaZ": 0.0,
+      "overlapPercentYZ": 0,
+      "clearPositions": false
+    },
+    "liveViewOrientation": {
+      "horizontal": [
+        "Kinetix22-2"
+      ],
+      "vertical": []
+    },
+    "deskewedSlice": "OFF",
+    "focusSetup": {
+      "rangeUm": 1.0,
+      "coarseUm": 0.25,
+      "fineUm": 0.05,
+      "measure": "tenengrad",
+      "extendedRange": false,
+      "camera": "",
+      "channelPreset": "",
+      "exposureMs": 10.0
+    },
+    "volumeFullCoverage": false
+  },
+  "cameras": [
+    {
+      "name": "Kinetix22-2",
+      "role": "ImagingCamera2",
+      "roi": {
+        "x": 650,
+        "y": 650,
+        "width": 300,
+        "height": 300
+      },
+      "binning": 2,
+      "flip_x": true,
+      "flip_y": false
+    },
+    {
+      "name": "Kinetix22-1",
+      "role": "ImagingCamera1",
+      "roi": {
+        "x": 650,
+        "y": 650,
+        "width": 300,
+        "height": 300
+      },
+      "binning": 2,
+      "flip_x": false,
+      "flip_y": false
+    }
+  ],
+  "devices": {
+    "lasers": {
+      "488": 0.4,
+      "561": 0.6,
+      "LaserPower-AOM": 5.0
+    },
+    "presets": {
+      "Channel+Filter": "488+561"
+    }
+  },
+  "positions": [
+    {
+      "label": "Pos_000",
+      "x": 5201.0,
+      "y": -3759.0,
+      "z": 10.3,
+      "piezo": 13.765
+    },
+    {
+      "label": "Pos_001",
+      "x": 5221.0,
+      "y": -3759.0,
+      "z": 10.3
+    }
+  ]
+}

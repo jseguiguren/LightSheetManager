@@ -2,15 +2,18 @@ package org.micromanager.lightsheetmanager.gui.tabs.experiment;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Future;
+import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import org.micromanager.Studio;
 import org.micromanager.lightsheetmanager.LightSheetManager;
 import org.micromanager.lightsheetmanager.LightSheetManagerFrame;
@@ -182,15 +185,22 @@ public class ExperimentSetupTab extends Panel implements ListeningPanel, Setting
         final Button btnSend = new Button("Send to scapecontrol", 160, 30);
         btnSend.setToolTipText("Save these settings, the autofocus setup included, to "
                 + "Micro-Manager's profile, where scapecontrol's import_setup and autofocus "
-                + "read them. Also done when LSM closes.");
+                + "read them (also done when LSM closes). If a setup file was saved, it is "
+                + "replaced with these settings too.");
         btnSend.registerListener(this::sendToScapecontrol);
+        final Button btnSaveSetup = new Button("Save setup...", 160, 30);
+        btnSaveSetup.setToolTipText("Save this setup to a file, for scapecontrol to run from: "
+                + "the settings, each camera's crop and mirror, the Devices and the positions. "
+                + "Also sends the settings to scapecontrol, as Send does.");
+        btnSaveSetup.registerListener(() -> saveSetup(null));
         final ComboBox<String> cmbLiveCamera = pnlDevices_.liveCameraControl();
         if (cmbLiveCamera != null) {
             cmbLiveCamera.setToolTipText("Switch the camera Live shows; Live keeps running.");
             pnlSide.add(new JLabel("Live camera:"), "wrap");
             pnlSide.add(cmbLiveCamera, "wrap");
         }
-        pnlSide.add(btnSend, "gaptop 5");
+        pnlSide.add(btnSend, "gaptop 5, wrap");
+        pnlSide.add(btnSaveSetup, "");
 
         pnlPiezo_ = new PiezoFocusPanel(model_, busy -> {
             busy_ = busy;
@@ -367,6 +377,62 @@ public class ExperimentSetupTab extends Panel implements ListeningPanel, Setting
         model_.studio().logs().logMessage("Experiment Setup: settings sent to scapecontrol.");
         model_.studio().alerts().postAlert("Light Sheet Manager", ExperimentSetupTab.class,
                 "Settings sent to scapecontrol.");
+        final String last = model_.userSettings().lastSetupFile();
+        if (last.isEmpty()) {
+            model_.studio().logs().logMessage("Experiment Setup: no setup file saved yet; "
+                    + "Save setup... writes one.");
+            return;
+        }
+        saveSetup(new File(last));
+    }
+
+    /**
+     * Writes the setup file (scapecontrol ADR-0041) to {@code file}, or to one the operator picks
+     * when it is null, and remembers it in the profile for scapecontrol's import_setup().
+     */
+    private void saveSetup(final File file) {
+        if (model_.acquisitions().isRunning()) {
+            model_.studio().logs().showError("No setup saved during an acquisition.");
+            return;
+        }
+        File target = file;
+        if (target == null) {
+            final String last = model_.userSettings().lastSetupFile();
+            final JFileChooser chooser = new JFileChooser(
+                    last.isEmpty() ? null : new File(last).getParentFile());
+            chooser.setDialogTitle("Save the setup");
+            chooser.setFileFilter(new FileNameExtensionFilter(
+                    "Setup files (*" + SetupFile.EXTENSION + ")", "json"));
+            if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+                return;
+            }
+            target = chooser.getSelectedFile();
+            final String name = target.getName();
+            if (!name.toLowerCase().endsWith(SetupFile.EXTENSION)) {
+                // "sample" or "sample.json" -> "sample.scape-setup.json"
+                final String stem = name.toLowerCase().endsWith(".json")
+                        ? name.substring(0, name.length() - ".json".length()) : name;
+                target = new File(target.getParentFile(), stem + SetupFile.EXTENSION);
+            }
+            if (target.exists() && !DialogUtils.showYesNoDialog(this, "Save the setup",
+                    target.getName() + " exists. Replace it?")) {
+                return;
+            }
+        }
+        try {
+            SetupFile.write(model_, target);
+        } catch (IllegalStateException e) {
+            model_.studio().logs().showError("The setup was not saved: " + e.getMessage() + ".");
+            return;
+        } catch (Exception e) {
+            model_.studio().logs().showError(e, "The setup was not saved to " + target + ".");
+            return;
+        }
+        model_.userSettings().save(); // the profile and the file say the same
+        model_.userSettings().lastSetupFile(target.getAbsolutePath());
+        model_.studio().logs().logMessage("Experiment Setup: setup saved to " + target + ".");
+        model_.studio().alerts().postAlert("Light Sheet Manager", ExperimentSetupTab.class,
+                "Setup saved to " + target.getName() + ".");
     }
 
     /** Shows the acquisition settings as they are, undoing an edit that was refused. */

@@ -33,6 +33,7 @@ Upstream: `candidate` (not proposed yet), a pull request link with its state, or
 | Deskewed slice view (Camera tab: Off, Top, Middle, Bottom): during galvo-scan runs a window shows a slice parallel to the coverslip per camera, built on the CPU as the planes arrive; never saved | #9 | candidate |
 | Deskewed Live (Navigation tab): one camera cropped to a 128-row band at Top, Middle or Bottom, its own scan and exposure, volumes back to back on hardware time points until Stop, nothing stored; the crop and the user's timing are put back afterwards | #9 | candidate |
 | Deskewed Live: the slice in an ImageJ window; scan as effective or actual range; binning (band of 256 sensor rows at any binning); the camera's original binning and crop restored on Stop, or kept with "Keep deskewed live settings" (other runs refused meanwhile); the Experiment Setup tab's Positions beside it, usable during a live run, and the position readouts kept running | #10 | candidate |
+| Setup file (scapecontrol ADR-0041, `scape-setup` v1): "Save setup..." on the Experiment Setup tab, and "Send to scapecontrol" to the file saved last, write LSM's acquisition and plugin settings verbatim, each active camera's ROI, binning and Live mirror, the Devices panel's voltages and presets, and the Stage Position List; the profile keeps its path (`LSM_LAST_SETUP_FILE`). Reads only; sets nothing | #11 | fork-only |
 
 ## Fork-only pieces
 

@@ -29,6 +29,9 @@ public class UserSettings {
 
     private static final String SETTINGS_PLUGIN =  "LSM_PLUGIN_SETTINGS";
 
+    // the setup file written last (scapecontrol ADR-0041): scapecontrol's import_setup() reads it
+    private static final String LAST_SETUP_FILE = "LSM_LAST_SETUP_FILE";
+
     // This is the prefix String for saving the current acquisition settings
     // based on the microscope geometry type, "LSM_ACQ_SETTINGS_SCAPE" for example.
     // Note: GeometryType will be converted to uppercase: "LSM_ACQ_SETTINGS_DISPIM".
@@ -66,6 +69,15 @@ public class UserSettings {
      */
     public String userName() {
         return userName_;
+    }
+
+    /** The path of the setup file written last, or "" if none. */
+    public String lastSetupFile() {
+        return settings_.getString(LAST_SETUP_FILE, "");
+    }
+
+    public void lastSetupFile(final String path) {
+        settings_.putString(LAST_SETUP_FILE, path);
     }
 
     /**
