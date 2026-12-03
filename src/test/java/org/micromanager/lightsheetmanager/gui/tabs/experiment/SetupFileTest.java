@@ -10,7 +10,9 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.micromanager.lightsheetmanager.api.data.CameraData;
 import org.micromanager.lightsheetmanager.api.internal.ScapeAcquisitionSettings;
 import org.micromanager.lightsheetmanager.liveview.LiveViewOrientation;
@@ -25,6 +27,9 @@ import org.micromanager.lightsheetmanager.model.PluginSettings;
 public class SetupFileTest {
 
     private static final String SAMPLE = "src/test/resources/setup/sample.scape-setup.json";
+
+    @Rule
+    public final TemporaryFolder tmp = new TemporaryFolder();
 
     static JsonObject sample() {
         final ScapeAcquisitionSettings.Builder b = ScapeAcquisitionSettings.builder();
@@ -116,5 +121,48 @@ public class SetupFileTest {
     @Test(expected = IllegalStateException.class)
     public void anAsymmetricBinningIsRefused() {
         SetupFile.binning("1x4");
+    }
+
+    @Test
+    public void theFileGoesInTheExperimentsConfigFolderUnderThePrefix() throws Exception {
+        final File experiment = tmp.newFolder("convallaria_001");
+        assertEquals(new File(new File(experiment, "config"), "convallaria" + SetupFile.EXTENSION),
+                SetupFile.target(experiment.getPath(), "convallaria"));
+    }
+
+    @Test
+    public void anExperimentWithAnEmptyRawFolderTakesASetup() throws Exception {
+        final File experiment = tmp.newFolder("convallaria_001");
+        new File(experiment, "raw").mkdir();
+        SetupFile.target(experiment.getPath(), "convallaria");
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void anExperimentThatHasRunIsRefused() throws Exception {
+        final File experiment = tmp.newFolder("convallaria_001");
+        new File(new File(experiment, "raw"), "convallaria").mkdirs();
+        SetupFile.target(experiment.getPath(), "convallaria");
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void noSaveDirectoryIsRefused() {
+        SetupFile.target("", "convallaria");
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void noPrefixIsRefused() throws Exception {
+        SetupFile.target(tmp.getRoot().getPath(), "");
+    }
+
+    @Test
+    public void aPrefixThatIsNotAPlainNameIsRefused() {
+        for (final String prefix : new String[] {"a/b", "a\\b", "..", "_x", "a b", "a.b"}) {
+            try {
+                SetupFile.target(tmp.getRoot().getPath(), prefix);
+                throw new AssertionError(prefix + " was taken");
+            } catch (IllegalStateException expected) {
+                assertTrue(expected.getMessage().contains("prefix"));
+            }
+        }
     }
 }
