@@ -16,6 +16,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import mmcorej.CMMCore;
 import mmcorej.Configuration;
 import mmcorej.PropertySetting;
@@ -44,7 +45,35 @@ public final class SetupFile {
     public static final int VERSION = 1;
     public static final String EXTENSION = ".scape-setup.json";
 
+    // scapecontrol's experiment names (experiment.NAME_RE): the prefix names the experiment
+    private static final Pattern PREFIX = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]*");
+
     private SetupFile() {
+    }
+
+    /**
+     * Where the setup goes (scapecontrol ADR-0041, amended 2026-12-03): the Save Settings
+     * directory is the experiment folder, so {@code <directory>/config/<prefix>.scape-setup.json}.
+     * Refuses ({@link IllegalStateException}, saying why) an empty directory or prefix, a prefix
+     * scapecontrol cannot name an experiment with, and a folder whose {@code raw/} holds data.
+     */
+    public static File target(final String directory, final String prefix) {
+        if (directory == null || directory.trim().isEmpty()) {
+            throw new IllegalStateException("no save directory: set the experiment's folder in "
+                    + "Save Settings");
+        }
+        if (prefix == null || !PREFIX.matcher(prefix).matches()) {
+            throw new IllegalStateException("the save name prefix \"" + prefix + "\" names the "
+                    + "experiment: use letters, digits, '_' and '-' only, starting with a letter "
+                    + "or digit");
+        }
+        final File experiment = new File(directory);
+        final String[] raw = new File(experiment, "raw").list();
+        if (raw != null && raw.length > 0) {
+            throw new IllegalStateException(experiment + " has run already (its raw folder holds "
+                    + "data): pick a new folder in Save Settings");
+        }
+        return new File(new File(experiment, "config"), prefix + EXTENSION);
     }
 
     /**
