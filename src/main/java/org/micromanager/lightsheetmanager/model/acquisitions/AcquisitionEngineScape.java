@@ -40,11 +40,8 @@ import org.micromanager.lightsheetmanager.model.PLogicScape;
 import org.micromanager.lightsheetmanager.model.channels.ChannelSpec;
 import org.micromanager.lightsheetmanager.model.devices.DeviceAdapter;
 import org.micromanager.lightsheetmanager.model.devices.NIDAQ;
-import org.micromanager.lightsheetmanager.model.devices.cameras.AndorCamera;
 import org.micromanager.lightsheetmanager.model.devices.cameras.CameraBase;
 import org.micromanager.lightsheetmanager.model.devices.cameras.DemoCamera;
-import org.micromanager.lightsheetmanager.model.devices.cameras.HamamatsuCamera;
-import org.micromanager.lightsheetmanager.model.devices.cameras.PcoCamera;
 import org.micromanager.lightsheetmanager.model.devices.cameras.PvCamera;
 import org.micromanager.lightsheetmanager.model.devices.vendor.ASIScanner;
 import org.micromanager.lightsheetmanager.model.devices.vendor.ASIXYStage;
@@ -1617,48 +1614,30 @@ public class AcquisitionEngineScape extends AcquisitionEngine {
         // the arithmetic both that stream and the controller are built from. nrSlicesSoftware
         // stays dead: it is assigned above and never read.
 
-        // TODO: make this more robust, should this be the first imaging camera?
-        String cameraName;
-        if (model_.devices().adapter().numSimultaneousCameras() > 1) {
-           cameraName = "ImagingCamera1";
-        } else {
-           cameraName = "ImagingCamera";
+        // the run's own cameras: a fixed "ImagingCamera1" checked a camera the run may not use,
+        // e.g. Deskewed Live on ImagingCamera2, at its full crop's readout
+        double cameraReadoutTime = 0.0;
+        for (final CameraBase camera : cameras) {
+            cameraReadoutTime = Math.max(cameraReadoutTime,
+                    camera.getReadoutTime(acqSettings_.cameraMode()));
         }
-
-        // TODO: maybe wrap this up into a method for clarity
-        double cameraReadoutTime;
-        final CameraLibrary cameraLibrary = CameraLibrary.fromString(
-                model_.devices().device(cameraName).getDeviceLibrary());
-        switch (cameraLibrary) {
-            case HAMAMATSU: {
-                HamamatsuCamera camera = model_.devices().device(cameraName);
-                cameraReadoutTime = camera.getReadoutTime(acqSettings_.cameraMode());
-                break;
+        final LiveSliceRun live = liveRun();
+        if (live != null && live.fillsSlice()) {
+            // the user's slice period, the camera exposing for all of it but the live band's
+            // readout, on the controller's quarter-ms grid
+            final double sliceMs = acqSettings_.timing().sliceDurationMs();
+            final double fillMs = Math.floor((sliceMs - cameraReadoutTime) * 4.0) / 4.0;
+            if (fillMs < 0.25) {
+                model_.logging().reportError("Minimize: the slice period of " + sliceMs
+                        + " ms leaves no exposure after the camera readout of "
+                        + cameraReadoutTime + " ms. It needs a slice period of at least "
+                        + NumberUtils.ceilToQuarterMs(cameraReadoutTime + 0.25) + " ms.");
+                return false;
             }
-            case PVCAM: {
-                PvCamera camera = model_.devices().device(cameraName);
-                cameraReadoutTime = camera.getReadoutTime(acqSettings_.cameraMode());
-                break;
-            }
-            case PCOCAMERA: {
-                PcoCamera camera = model_.devices().device(cameraName);
-                cameraReadoutTime = camera.getReadoutTime(acqSettings_.cameraMode());
-                break;
-            }
-            case ANDORSDK3: {
-                AndorCamera camera = model_.devices().device(cameraName);
-                cameraReadoutTime = camera.getReadoutTime(acqSettings_.cameraMode());
-                break;
-            }
-            case DEMOCAMERA: {
-                DemoCamera camera = model_.devices().device(cameraName);
-                cameraReadoutTime = camera.getReadoutTime(acqSettings_.cameraMode());
-                break;
-            }
-            default:
-                CameraBase camera = model_.devices().device(cameraName);
-                cameraReadoutTime = camera.getReadoutTime(acqSettings_.cameraMode());
-                break;
+            asb_.timingBuilder().cameraExposureMs(fillMs);
+            updateSettings();
+            studio_.logs().logMessage("Deskewed Live exposure " + fillMs + " ms: slice "
+                    + sliceMs + " ms, readout " + cameraReadoutTime + " ms");
         }
         final double exposureTime = acqSettings_.timing().cameraExposureMs();
 

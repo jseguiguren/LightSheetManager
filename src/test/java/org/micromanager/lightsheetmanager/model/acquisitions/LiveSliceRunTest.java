@@ -70,7 +70,7 @@ public class LiveSliceRunTest {
                         new CameraData("ImagingCamera2", true)})
                 .build();
         final ScapeAcquisitionSettings live =
-                new LiveSliceRun("ImagingCamera1", 7.5, 101).apply(user, 2.83);
+                new LiveSliceRun("ImagingCamera1", 7.5, 101, false).apply(user, 2.83);
         assertFalse(live.isSavingImagesDuringAcquisition());
         assertFalse(live.isUsingSeparateTimePoints());
         assertFalse(live.isUsingMultiplePositions());
@@ -85,14 +85,26 @@ public class LiveSliceRunTest {
         assertTrue(user.isSavingImagesDuringAcquisition()); // the user's settings are not changed
     }
 
+    @Test
+    public void fillingTheSliceKeepsTheUsersTiming() {
+        final ScapeAcquisitionSettings user = ScapeAcquisitionSettings.builder()
+                .useAdvancedTiming(true)
+                .imagingCameraOrder(new CameraData[] {new CameraData("ImagingCamera1", true)})
+                .build();
+        final ScapeAcquisitionSettings live =
+                new LiveSliceRun("ImagingCamera1", 7.5, 101, true).apply(user, 2.83);
+        assertTrue(live.isUsingAdvancedTiming());
+        assertEquals(user.slice().sampleExposure(), live.slice().sampleExposure(), 0.0);
+    }
+
     @Test(expected = IllegalArgumentException.class)
     public void refusesNoExposure() {
-        new LiveSliceRun("ImagingCamera1", 0.0, 101);
+        new LiveSliceRun("ImagingCamera1", 0.0, 101, false);
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void refusesASingleSlice() {
-        new LiveSliceRun("ImagingCamera1", 10.0, 1);
+        new LiveSliceRun("ImagingCamera1", 10.0, 1, false);
     }
 
     @Test

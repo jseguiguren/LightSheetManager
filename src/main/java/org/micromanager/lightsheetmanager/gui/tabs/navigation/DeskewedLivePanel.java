@@ -22,6 +22,7 @@ import org.micromanager.lightsheetmanager.model.devices.cameras.CameraBase;
  * Deskewed live: volumes back to back from one camera, cropped to a band at the chosen depth,
  * shown as a slice parallel to the coverslip and never saved. Channels, lasers and everything
  * else come from the acquisition settings; the scan and exposure here apply to this run only.
+ * Minimize keeps the acquisition settings' timing and fills each slice with exposure.
  */
 public class DeskewedLivePanel extends Panel {
 
@@ -41,6 +42,7 @@ public class DeskewedLivePanel extends Panel {
     private final Spinner spnScanUm_;
     private final JLabel lblScan_;
     private final Spinner spnExposureMs_;
+    private final CheckBox cbxMinimize_;
     private final CheckBox cbxKeepBand_;
     private final Button btnStartStop_;
     private final JLabel lblStatus_;
@@ -82,6 +84,7 @@ public class DeskewedLivePanel extends Panel {
         lblScan_ = new JLabel(" ");
         spnExposureMs_ = Spinner.createDoubleSpinner(
                 settings.slice().sampleExposure(), 0.25, 1000.0, 0.25);
+        cbxMinimize_ = new CheckBox("Minimize", false);
         cbxKeepBand_ = new CheckBox("Keep deskewed live settings", false);
         btnStartStop_ = new Button("Start Deskewed Live", 160, 30);
         lblStatus_ = new JLabel(" ");
@@ -100,6 +103,9 @@ public class DeskewedLivePanel extends Panel {
         spnScanUm_.setToolTipText("Length along the scan, at the acquisition settings' slice "
                 + "step. This run only.");
         spnExposureMs_.setToolTipText("The sample exposure per slice. This run only.");
+        cbxMinimize_.setToolTipText("Keep the acquisition settings' timing, Advanced Timing "
+                + "included, and expose for all of each slice but the cropped camera's readout. "
+                + "The exposure used is in the CoreLog. This run only.");
         cbxKeepBand_.setToolTipText("After Stop, leave the camera at the live binning and crop, "
                 + "so the next Start begins at once: the camera driver can take up to a minute "
                 + "to leave them. Other acquisitions are refused until it is unticked, which "
@@ -119,7 +125,8 @@ public class DeskewedLivePanel extends Panel {
         settingsPanel.add(new JLabel("µm"), "wrap");
         settingsPanel.add(lblScan_, "span 2, w 250!, wrap");
         settingsPanel.add(new JLabel("Exposure (ms):"), "");
-        settingsPanel.add(spnExposureMs_, "");
+        settingsPanel.add(spnExposureMs_, "split 2");
+        settingsPanel.add(cbxMinimize_, "");
         final Panel runPanel = new Panel();
         runPanel.add(btnStartStop_, "wrap");
         runPanel.add(cbxKeepBand_, "wrap");
@@ -135,6 +142,8 @@ public class DeskewedLivePanel extends Panel {
         });
         showBinnings();
         showScan();
+
+        cbxMinimize_.registerListener(() -> spnExposureMs_.setEnabled(!cbxMinimize_.isSelected()));
 
         cbxKeepBand_.registerListener(() -> {
             keepBand_ = cbxKeepBand_.isSelected();
@@ -288,7 +297,8 @@ public class DeskewedLivePanel extends Panel {
         final SliceDepth depth = cmbDepth_.getSelected();
         final LiveSliceRun run;
         try {
-            run = new LiveSliceRun(role, spnExposureMs_.getDouble(), slices(settings, role));
+            run = new LiveSliceRun(role, spnExposureMs_.getDouble(), slices(settings, role),
+                    cbxMinimize_.isSelected());
         } catch (IllegalArgumentException e) {
             showStatus(e.getMessage());
             return;
@@ -463,7 +473,8 @@ public class DeskewedLivePanel extends Panel {
         cmbBinning_.setEnabled(!running);
         cmbMeaning_.setEnabled(!running);
         spnScanUm_.setEnabled(!running);
-        spnExposureMs_.setEnabled(!running);
+        spnExposureMs_.setEnabled(!running && !cbxMinimize_.isSelected());
+        cbxMinimize_.setEnabled(!running);
         showStatus(status);
         if (!running) {
             showBinnings(); // the camera's own binning again, as put back

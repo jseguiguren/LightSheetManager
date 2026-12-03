@@ -25,14 +25,17 @@ public final class LiveSliceRun {
     private final String camera_;
     private final double sampleExposureMs_;
     private final int slicesPerView_;
+    private final boolean fillSlice_;
 
     /**
      * @param camera the logical camera name, e.g. "ImagingCamera2"
      * @param sampleExposureMs the sample exposure per slice
      * @param slicesPerView the slices of one volume
+     * @param fillSlice keep the user's timing and expose for all of its slice but the readout,
+     *                  instead of {@code sampleExposureMs}
      */
     public LiveSliceRun(final String camera, final double sampleExposureMs,
-                        final int slicesPerView) {
+                        final int slicesPerView, final boolean fillSlice) {
         if (!(sampleExposureMs > 0.0)) {
             throw new IllegalArgumentException("the exposure must be above 0 ms, got "
                     + sampleExposureMs);
@@ -44,10 +47,16 @@ public final class LiveSliceRun {
         camera_ = Objects.requireNonNull(camera);
         sampleExposureMs_ = sampleExposureMs;
         slicesPerView_ = slicesPerView;
+        fillSlice_ = fillSlice;
     }
 
     public String camera() {
         return camera_;
+    }
+
+    /** Whether the camera exposes for the user's slice period less the readout. */
+    public boolean fillsSlice() {
+        return fillSlice_;
     }
 
     /** {@code settings} changed for this run, with volumes every {@code intervalSec}. */
@@ -61,9 +70,11 @@ public final class LiveSliceRun {
                 .numTimePoints(VOLUMES)
                 .timePointIntervalSec(intervalSec)
                 .imagingCameraOrder(onlyActive(settings.imagingCameraOrder(), camera_));
-        // the exposure below sets the timing only when the timing is computed
-        builder.useAdvancedTiming(false);
-        builder.sliceBuilder().sampleExposure(sampleExposureMs_);
+        if (!fillSlice_) {
+            // the exposure below sets the timing only when the timing is computed
+            builder.useAdvancedTiming(false);
+            builder.sliceBuilder().sampleExposure(sampleExposureMs_);
+        }
         builder.volumeBuilder().slicesPerView(slicesPerView_);
         return builder.build();
     }
